@@ -28,7 +28,7 @@ from manim.renderer.protocol import (
 if TYPE_CHECKING:
     from manim._config.utils import ManimConfig
 
-__all__ = ["Cairo", "OpenGL", "backend"]
+__all__ = ["Cairo", "OpenGL", "Wgpu", "backend"]
 
 
 @dataclass(frozen=True)
@@ -95,6 +95,48 @@ class OpenGL:
         return renderer
 
 
+@dataclass(frozen=True)
+class Wgpu:
+    """The native wgpu renderer (experimental; needs the compiled ``manim._native``).
+
+    Parameters
+    ----------
+    options
+        The native renderer's options; see
+        :class:`~manim.renderer.wgpu.convert.NativeOptions`. ``None``: the defaults.
+    """
+
+    options: Any = None
+
+    @property
+    def name(self) -> str:
+        return "wgpu"
+
+    @property
+    def capabilities(self) -> RendererCapabilities:
+        return RendererCapabilities(live_preview=False)
+
+    @property
+    def cache_identity(self) -> Mapping[str, Any]:
+        from dataclasses import fields
+
+        from manim.renderer.wgpu.convert import NativeOptions
+
+        options = NativeOptions() if self.options is None else self.options
+        return {
+            field.name: getattr(value, "value", value)
+            for field in fields(options)
+            for value in [getattr(options, field.name)]
+        }
+
+    def create(self, preview: PreviewRequest | None = None) -> Renderer:
+        if preview is not None:
+            raise ValueError("The wgpu renderer has no preview window yet.")
+        from manim.renderer.wgpu.renderer import WgpuRenderer
+
+        return WgpuRenderer(self.options)
+
+
 def backend(
     selection: str | RendererType | RendererFactory | None, config: ManimConfig
 ) -> RendererFactory:
@@ -117,6 +159,8 @@ def backend(
         return Cairo()
     if selection is RendererType.OPENGL:
         return OpenGL(wireframe=bool(config.enable_wireframe))
+    if selection is RendererType.WGPU:
+        return Wgpu()
     if isinstance(selection, RendererFactory):
         return selection
     if isinstance(selection, Renderer):

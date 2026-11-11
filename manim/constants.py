@@ -277,6 +277,7 @@ class RendererType(Enum):
 
     CAIRO = "cairo"  #: A renderer based on the cairo backend.
     OPENGL = "opengl"  #: An OpenGL-based renderer.
+    WGPU = "wgpu"  #: The native wgpu renderer (experimental).
 
 
 class LineJointType(Enum):

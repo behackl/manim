@@ -12,6 +12,7 @@ fill, one draw call for their strokes.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias, cast
@@ -376,11 +377,15 @@ class _Pass:
     kept on the :class:`SnapshotDrawing`.
     """
 
-    __slots__ = ("base", "placed")
+    __slots__ = ("base", "mesh_lights", "mesh_target", "placed")
 
     def __init__(self, base: DrawTarget) -> None:
         self.base = base
         self.placed: dict[str, DrawTarget] = {"normal": base}
+        #: The target whose camera uniforms the mesh shader holds in this pass, and
+        #: whether it holds that target's lights.
+        self.mesh_target: DrawTarget | None = None
+        self.mesh_lights = False
 
 
 class SnapshotDrawing:
@@ -392,6 +397,7 @@ class SnapshotDrawing:
         self._fill = WindingFill(renderer)
         self._textures = _TextureCache(renderer)
         self._normals = _NormalCache()
+        self._meshes = _MeshBuffers(renderer)
         #: Textures of color fields by grid id (premultiplied RGBA).
         self._fields: dict[GridId, moderngl.Texture] = {}
         self._layer: _Layer | None = None
@@ -400,6 +406,7 @@ class SnapshotDrawing:
     def release(self) -> None:
         self._fill.release()
         self._textures.release()
+        self._meshes.release()
         for texture in self._fields.values():
             if not isinstance(texture.mglo, moderngl.InvalidObject):
                 texture.release()
@@ -429,6 +436,7 @@ class SnapshotDrawing:
         self._geometry.next_frame()
         self._textures.next_frame()
         self._normals.next_frame()
+        self._meshes.next_frame()
         nodes = list(nodes)
         keys = [node_key(node) for node in nodes]
         view = view_key(
@@ -472,6 +480,8 @@ class SnapshotDrawing:
     ) -> None:
         if not nodes:
             return
+        # A new pass: other drawing may have used the mesh shader since, so its
+        # frame-wide uniforms are set again for these nodes.
         frame = _Pass(target)
         paths = [node for node in nodes if isinstance(node.payload, RPath)]
         for node in paths:
@@ -505,7 +515,9 @@ class SnapshotDrawing:
             if isinstance(payload, RPoints):
                 self._draw_points(placed, payload)
             elif isinstance(payload, RMesh):
-                self._draw_mesh(placed, node, payload)
+                # A shifted mesh (fixed orientation) moves with the camera: its
+                # buffers are not kept, so the shift never ends up in kept ones.
+                self._draw_mesh(frame, placed, node, payload, keep=shift is None)
             elif isinstance(payload, RImage):
                 self._draw_image(placed, node, payload)
             elif isinstance(payload, RCameraView) and views:
@@ -593,8 +605,19 @@ class SnapshotDrawing:
             point_size=float(max(1, int(size))),
         )
 
-    def _draw_mesh(self, target: DrawTarget, node: RNode, mesh: RMesh) -> None:
-        """Draw ``mesh`` into ``target``, lit as seen in that target's view."""
+    def _draw_mesh(
+        self,
+        frame: _Pass,
+        target: DrawTarget,
+        node: RNode,
+        mesh: RMesh,
+        keep: bool = True,
+    ) -> None:
+        """Draw ``mesh`` into ``target``, lit as seen in that target's view. Its
+        vertex buffers are kept while the slots they are made from keep their
+        versions (with ``keep``); the camera and the lights are set once per target
+        of the pass (``frame``), not per mesh.
+        """
         count = len(mesh.points)
         if count == 0 or len(mesh.triangles) == 0:
             return
@@ -608,56 +631,89 @@ class SnapshotDrawing:
             texture = self._textures.get(node, "texture", mesh.texture)
         if texture is not None:
             texture.use(0)
-        if mesh.stroke_width > 0:
-            vertices, indices = self._faceted(node, mesh, texture is not None)
-        else:
-            vertices = np.zeros(count, dtype=_MESH_DTYPE)
-            vertices["point"] = mesh.points
-            vertices["normal"] = self._normals.get(node, mesh)
-            rgbas = np.asarray(mesh.rgbas)
-            vertices["color"] = (
-                rgbas if len(rgbas) == count else np.resize(rgbas, (count, 4))
-            )
-            if texture is not None:
-                vertices["uv"] = mesh.uvs
-            vertices["edge"] = 1
-            indices = np.ascontiguousarray(mesh.triangles, dtype="i4")
-        if mesh.depth_test and (vertices["color"][:, 3] < 1).any():
-            # Translucent: show only the front-most layer of the mesh, so that how
-            # its triangles are ordered does not show.
-            framebuffer = target.framebuffer
-            framebuffer.color_mask = False, False, False, False
-            try:
-                self._pass(
-                    target,
-                    "mesh",
-                    vertices,
-                    _MESH_FORMAT,
-                    moderngl.TRIANGLES,
-                    indices,
-                    True,
-                )
-            finally:
-                framebuffer.color_mask = True, True, True, True
+        context = self._renderer.context
+        # The program of this context (the shader cache keeps one per context).
+        program = Shader(context, name="mesh").shader_program
+        lighting = self._lighting(target, node, mesh.material)
+        if target is not frame.mesh_target:
+            # A new target: its camera, and its lights (placed views have their
+            # own), are set again.
+            frame.mesh_target = target
+            frame.mesh_lights = False
+            for name, value in target.uniforms.items():
+                _set_uniform(program, name, value)
+            _set_uniform(program, "image", 0)
+        if lighting["lit"] and not frame.mesh_lights:
+            frame.mesh_lights = True
+            for name in _FRAME_LIGHTING:
+                _set_uniform(program, name, lighting[name])
+        for name in _MESH_LIGHTING:
+            if name in lighting:
+                _set_uniform(program, name, lighting[name])
+        _set_uniform(program, "has_texture", float(texture is not None))
         # Outlines are as wide as a stroke on the Cairo renderer, half in each face.
         pixels_per_unit = target.size[1] / target.view.frame_shape[1]
-        self._pass(
-            target,
-            "mesh",
-            vertices,
-            _MESH_FORMAT,
-            moderngl.TRIANGLES,
-            indices=indices,
-            depth_test=mesh.depth_test,
-            has_texture=float(texture is not None),
-            image=0,
-            # The shader measures from the edge to each side: half the width.
-            edge_width=0.5
-            * STROKE_WIDTH_UNIT
-            * float(mesh.stroke_width)
-            * pixels_per_unit,
-            **self._lighting(target, node, mesh.material),
+        _set_uniform(
+            program,
+            "edge_width",
+            0.5 * STROKE_WIDTH_UNIT * float(mesh.stroke_width) * pixels_per_unit,
         )
+        textured = texture is not None
+        if keep:
+            buffers = self._meshes.get(node, mesh, textured, program, self._vertices)
+            temporary = None
+        else:
+            buffers = temporary = self._meshes.make(
+                program, *self._vertices(node, mesh, textured)
+            )
+        framebuffer = target.framebuffer
+        try:
+            if mesh.depth_test:
+                context.enable(moderngl.DEPTH_TEST)
+                context.depth_func = "<="
+            else:
+                context.disable(moderngl.DEPTH_TEST)
+            context.enable(moderngl.BLEND)
+            context.blend_func = OVER
+            if mesh.depth_test and buffers.translucent:
+                # Translucent: show only the front-most layer of the mesh, so that
+                # how its triangles are ordered does not show.
+                framebuffer.color_mask = False, False, False, False
+                try:
+                    framebuffer.use()
+                    buffers.array.render(moderngl.TRIANGLES)
+                finally:
+                    framebuffer.color_mask = True, True, True, True
+            framebuffer.use()
+            buffers.array.render(moderngl.TRIANGLES)
+        finally:
+            context.disable(moderngl.DEPTH_TEST)
+            if temporary is not None:
+                temporary.release()
+
+    def _vertices(
+        self, node: RNode, mesh: RMesh, textured: bool
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """The vertices of a mesh for the mesh shader, and the indices of its
+        triangles.
+        """
+        if mesh.stroke_width > 0:
+            return self._faceted(node, mesh, textured)
+        count = len(mesh.points)
+        vertices = np.zeros(count, dtype=_MESH_DTYPE)
+        vertices["point"] = mesh.points
+        vertices["normal"] = self._normals.get(node, mesh)
+        rgbas = np.asarray(mesh.rgbas)
+        if len(rgbas) == count:
+            vertices["color"] = rgbas
+        elif len(rgbas) == 1:
+            vertices["color"] = rgbas[0]
+        else:
+            vertices["color"] = np.resize(rgbas, (count, 4))
+        if textured:
+            vertices["uv"] = mesh.uvs
+        vertices["edge"] = 1
+        return vertices, np.ascontiguousarray(mesh.triangles, dtype="i4")
 
     def _faceted(
         self, node: RNode, mesh: RMesh, textured: bool
@@ -1209,6 +1265,117 @@ class _Layer:
                 resource.mglo, moderngl.InvalidObject
             ):
                 resource.release()
+
+
+#: Lighting uniforms of the mesh shader that are the same for the whole frame.
+_FRAME_LIGHTING = (
+    "ambient",
+    "light_count",
+    "light_positions",
+    "light_rgbs",
+    "light_intensities",
+    "eye_position",
+)
+#: Lighting uniforms of the mesh shader that are a mesh's own.
+_MESH_LIGHTING = ("lit", "roughness", "metallic", "emissive")
+
+
+def _set_uniform(program: moderngl.Program, name: str, value: Any) -> None:
+    """Set a uniform, if the program has it (unused ones are compiled away)."""
+    with contextlib.suppress(KeyError):
+        program[name].value = value
+
+
+class _Buffers(NamedTuple):
+    """A mesh's vertex array on the GPU, with the buffers it reads."""
+
+    array: moderngl.VertexArray
+    vertices: moderngl.Buffer
+    indices: moderngl.Buffer
+    #: Whether any vertex is translucent.
+    translucent: bool
+
+    def release(self) -> None:
+        for resource in (self.array, self.vertices, self.indices):
+            if not isinstance(resource.mglo, moderngl.InvalidObject):
+                resource.release()
+
+
+class _MeshBuffers:
+    """The vertex arrays of meshes by uid, kept while the slots they are made from
+    keep their versions and the mesh has a key (see :attr:`.RNode.key`).
+
+    Entries not drawn in a frame are freed at the end of the next one: the cache
+    ages on its own, whatever else the drawing keeps.
+    """
+
+    #: The slots a mesh's vertices are made from.
+    _SLOTS = ("geometry", "rgbas", "uvs", "stroke")
+
+    def __init__(self, renderer: OpenGLRenderer) -> None:
+        self._renderer = renderer
+        self._current: dict[int, tuple[Any, _Buffers]] = {}
+        self._previous: dict[int, tuple[Any, _Buffers]] = {}
+        self._registered = False
+        #: How many vertex arrays were made (for tests and measurements).
+        self.made = 0
+
+    def next_frame(self) -> None:
+        for _, buffers in self._previous.values():
+            buffers.release()
+        self._previous, self._current = self._current, {}
+
+    def get(
+        self,
+        node: RNode,
+        mesh: RMesh,
+        textured: bool,
+        program: moderngl.Program,
+        build: Any,
+    ) -> _Buffers:
+        """The kept buffers of a mesh, or new ones from ``build(node, mesh,
+        textured)``.
+        """
+        versions = node.versions
+        key = (*(versions.get(slot, 0) for slot in self._SLOTS), textured)
+        entry = self._current.get(node.uid) or self._previous.pop(node.uid, None)
+        if entry is not None and entry[0] == key and node.key is not None:
+            self._current[node.uid] = entry
+            return entry[1]
+        if entry is not None:
+            entry[1].release()
+        buffers = self.make(program, *build(node, mesh, textured))
+        self._current[node.uid] = (key, buffers)
+        return buffers
+
+    def make(
+        self, program: moderngl.Program, vertices: np.ndarray, indices: np.ndarray
+    ) -> _Buffers:
+        """New buffers of ``vertices`` and ``indices``; the caller releases them
+        unless the cache keeps them.
+        """
+        if not self._registered:
+            # Buffers belong to the renderer's context and go with it.
+            self._renderer._resources.callback(self.release)
+            self._registered = True
+        context = self._renderer.context
+        vertex_buffer = context.buffer(vertices.tobytes())
+        index_buffer = context.buffer(indices.tobytes())
+        array = context.vertex_array(
+            program,
+            [(vertex_buffer, _MESH_FORMAT, *vertices.dtype.names)],
+            index_buffer=index_buffer,
+        )
+        self.made += 1
+        translucent = bool((vertices["color"][:, 3] < 1).any())
+        return _Buffers(array, vertex_buffer, index_buffer, translucent)
+
+    def release(self) -> None:
+        for _, buffers in (*self._current.values(), *self._previous.values()):
+            buffers.release()
+        self._current.clear()
+        self._previous.clear()
+        self._registered = False
 
 
 class _NormalCache:

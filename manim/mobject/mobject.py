@@ -189,6 +189,10 @@ class Mobject:
     """
 
     points: ArrayField[Point3D_Array] = ArrayField(np.float64)
+    #: Whether the mobject keeps its placement as an affine map next to its points,
+    #: so that shifting, rotating, scaling, stretching and applying a matrix change
+    #: that map and leave the points alone (see :meth:`_apply_affine`).
+    _placed_by_matrix: ClassVar[bool] = False
     z_index: Field[float] = Field()
     #: Whether the mobject is drawn as if the camera were at its default position
     #: (see :meth:`fix_in_frame`).
@@ -1581,7 +1585,10 @@ class Mobject:
         """
         total_vector = reduce(op.add, vectors)
         for mob in self.family_members_with_points():
-            mob.points = mob.points + total_vector
+            if mob._placed_by_matrix:
+                mob._apply_affine(None, np.asarray(total_vector, dtype=float))
+            else:
+                mob.points = mob.points + total_vector
 
         return self
 
@@ -1633,8 +1640,11 @@ class Mobject:
         :meth:`move_to`
 
         """
-        self.apply_points_function_about_point(
-            lambda points: scale_factor * points, about_point, about_edge
+        self._apply_linear_about_point(
+            scale_factor * np.identity(3),
+            lambda points: scale_factor * points,
+            about_point,
+            about_edge,
         )
         return self
 
@@ -1710,8 +1720,11 @@ class Mobject:
         """
         rot_matrix = rotation_matrix(angle, axis)
         self._transform_paints(rot_matrix)
-        self.apply_points_function_about_point(
-            lambda points: np.dot(points, rot_matrix.T), about_point, about_edge
+        self._apply_linear_about_point(
+            rot_matrix,
+            lambda points: np.dot(points, rot_matrix.T),
+            about_point,
+            about_edge,
         )
         return self
 
@@ -1767,10 +1780,10 @@ class Mobject:
             points[:, dim] *= factor
             return points
 
-        stretching = np.identity(3)
-        stretching[dim, dim] = factor
-        self._transform_paints(stretching)
-        self.apply_points_function_about_point(func, about_point, about_edge)
+        linear = np.identity(3)
+        linear[dim, dim] = factor
+        self._transform_paints(linear)
+        self._apply_linear_about_point(linear, func, about_point, about_edge)
         return self
 
     def apply_function(
@@ -1818,8 +1831,11 @@ class Mobject:
         matrix = np.array(matrix)
         full_matrix[: matrix.shape[0], : matrix.shape[1]] = matrix
         self._transform_paints(full_matrix)
-        self.apply_points_function_about_point(
-            lambda points: np.dot(points, full_matrix.T), about_point, about_edge
+        self._apply_linear_about_point(
+            full_matrix if full_matrix.shape == (3, 3) else None,
+            lambda points: np.dot(points, full_matrix.T),
+            about_point,
+            about_edge,
         )
         return self
 
@@ -1899,6 +1915,50 @@ class Mobject:
         for mob in self.family_members_with_points():
             mob.points = func(mob.points - about_point) + about_point
         return self
+
+    def _apply_linear_about_point(
+        self,
+        linear: np.ndarray | None,
+        func: MultiMappingFunction,
+        about_point: Point3DLike | None = None,
+        about_edge: Vector3DLike | None = None,
+    ) -> Self:
+        """Apply ``func`` about a point, as :meth:`apply_points_function_about_point`
+        does, where ``func`` multiplies points by the 3x3 matrix ``linear`` (``None``:
+        not known to be linear).
+
+        Family members placed by a matrix (:attr:`_placed_by_matrix`) then compose
+        the map into their placement instead of mapping their points. A subclass
+        that overrides :meth:`apply_points_function_about_point` has it called as
+        before, for every member.
+        """
+        if (
+            type(self).apply_points_function_about_point
+            is not Mobject.apply_points_function_about_point
+        ):
+            return self.apply_points_function_about_point(func, about_point, about_edge)
+        if about_point is None:
+            if about_edge is None:
+                about_edge = ORIGIN
+            about_point = self.get_critical_point(about_edge)
+        # Make a copy to prevent mutation of the original array if about_point is a view
+        about_point = np.array(about_point, copy=True)
+        for mob in self.family_members_with_points():
+            if linear is not None and mob._placed_by_matrix:
+                mob._apply_affine(linear, about_point - linear @ about_point)
+            else:
+                mob.points = func(mob.points - about_point) + about_point
+        return self
+
+    def _apply_affine(self, linear: np.ndarray | None, offset: np.ndarray) -> None:
+        """Map every point ``p`` to ``linear @ p + offset`` (``linear`` ``None``: the
+        identity) by changing the placement, not the points. Called only for
+        classes with :attr:`_placed_by_matrix`, which implement it.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} sets _placed_by_matrix but does not implement "
+            "_apply_affine."
+        )
 
     def pose_at_angle(self, **kwargs: Any) -> Self:
         self.rotate(TAU / 14, RIGHT + UP, **kwargs)

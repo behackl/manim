@@ -49,7 +49,9 @@ def _frame(mobjects, camera=None, lights=()):
 
 
 def _pixels(renderer_class, mobjects, camera=None, lights=()):
-    with renderer_class() as renderer:
+    from contextlib import closing
+
+    with closing(renderer_class()) as renderer:
         return renderer.render(*_frame(mobjects, camera, lights)).pixels().astype(int)
 
 
@@ -223,3 +225,94 @@ def test_a_moving_mesh_keeps_its_normal_accumulator(monkeypatch):
         converter.root(*builder.build(ThreeDCamera(), [sphere]))
         sphere.rotate(0.4, RIGHT)
     assert len(made) == 1
+
+
+def test_moved_meshes_are_drawn_where_they_are():
+    camera = ThreeDCamera()
+    camera.set_phi(60 * np.pi / 180)
+    light = PointLight([0, -6, 6])
+    moved = Sphere(radius=1.0, resolution=(12, 8)).shift(2 * RIGHT).stretch(1.5, 1)
+    twin = moved.copy()
+    twin.points = np.array(twin.points)  # the same points, no transform
+    placed = _pixels(WgpuRenderer, [moved], camera, [light])
+    world = _pixels(WgpuRenderer, [twin], camera, [light])
+    assert np.abs(placed - world).max() <= 1
+    assert placed[..., :3].any()
+
+
+def _cloud(points, rgbas, width=4):
+    from manim import PMobject
+
+    cloud = PMobject(stroke_width=width)
+    cloud.points = np.asarray(points, dtype=float)
+    cloud.rgbas = np.asarray(rgbas, dtype=float)
+    return cloud
+
+
+def test_point_clouds_are_drawn_as_on_opengl():
+    # Opaque colours without tone mapping: the native renderer tone-maps what it
+    # draws as meshes, and blends translucent 3D in linear light (OpenGL blends
+    # sRGB values), so only these match exactly.
+    from contextlib import closing
+
+    from manim.renderer.opengl.renderer import OpenGLRenderer
+    from manim.renderer.wgpu.convert import ToneMap
+
+    # Points that do not overlap: where squares overlap, the renderers may draw
+    # them in another order (wgpu draws one mesh per colour).
+    rng = np.random.default_rng(0)
+    grid = np.stack(np.meshgrid(np.arange(-12, 13), np.arange(-6, 7)), -1).reshape(
+        -1, 2
+    )
+    points = np.c_[
+        grid * 0.55 + rng.uniform(-0.1, 0.1, grid.shape), np.zeros(len(grid))
+    ]
+    colours = np.array([[1, 0.3, 0.6, 1], [0.2, 0.4, 1, 1], [1, 0.6, 0.2, 1]])
+    cloud = _cloud(points, colours[rng.integers(0, 3, len(points))], width=6)
+    with closing(WgpuRenderer(NativeOptions(tone_map=ToneMap.NONE))) as renderer:
+        wgpu = renderer.render(*_frame([cloud])).pixels().astype(int)
+    opengl = _pixels(OpenGLRenderer, [cloud])
+    lit_w, lit_o = wgpu[..., :3].max(-1) > 20, opengl[..., :3].max(-1) > 20
+    assert lit_w.sum() > 0
+    # The same pixels lit, up to a row or column where a square's edge lands on
+    # a pixel's centre.
+    assert (lit_w != lit_o).mean() < 0.002
+    both = lit_w & lit_o
+    # The native compositor dithers: within a few levels.
+    assert np.abs(wgpu[both, :3] - opengl[both, :3]).max() <= 8
+
+
+def test_a_moving_point_cloud_is_drawn_where_it_is():
+    cloud = _cloud([[0.0, 0, 0]], [[1, 1, 1, 1]], width=10)
+    with WgpuRenderer() as renderer:
+        first = renderer.render(*_frame([cloud])).pixels().astype(int)
+        cloud.points = np.array([[3.0, 1.0, 0.0]])
+        moved = renderer.render(*_frame([cloud])).pixels().astype(int)
+    lit = lambda p: np.argwhere(p[..., :3].max(-1) > 128).mean(axis=0)  # noqa: E731
+    row, column = lit(moved) - lit(first)
+    # 3 right, 1 up: W / 14.2 and H / 8 pixels per unit.
+    assert column == pytest.approx(3 * W / (8 * W / H), abs=2)
+    assert row == pytest.approx(-H / 8, abs=2)
+
+
+def test_point_clouds_fixed_in_frame_raise():
+    cloud = _cloud([[0.0, 0, 0]], [[1, 1, 1, 1]]).fix_in_frame()
+    with pytest.raises(CapabilityError), WgpuRenderer() as renderer:
+        renderer.render(*_frame([cloud]))
+
+
+def test_point_clouds_follow_the_camera():
+    # The quads are made for the frame's camera: a camera that moves (here: zooms)
+    # draws the unchanged cloud anew, with pixel-sized points again.
+    from manim import MovingCamera
+
+    cloud = _cloud([[0.0, 0, 0], [1.0, 0.5, 0]], [[1, 1, 1, 1]] * 2, width=6)
+    camera = MovingCamera()
+    builder = FrameBuilder(W, H)
+    with WgpuRenderer() as renderer:
+        renderer.render(*builder.build(camera, [cloud]))
+        camera.frame.scale(0.5)
+        zoomed = renderer.render(*builder.build(camera, [cloud])).pixels().astype(int)
+    with WgpuRenderer() as renderer:
+        fresh = renderer.render(*FrameBuilder(W, H).build(camera, [cloud])).pixels()
+    np.testing.assert_array_equal(zoomed, fresh.astype(int))

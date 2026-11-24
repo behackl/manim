@@ -14,10 +14,13 @@ Meshes get a native PBR material from their own; the frame's lights become
 native point lights in the same units, and its ambient light the native
 ambient light (no default lights: without lights, nothing is shaded).
 
+Point clouds become unlit quads of whole pixels facing the camera, one mesh per
+colour.
+
 What the native renderer cannot draw yet raises :class:`.CapabilityError`:
-images, point clouds, camera background images, colour fields, colors that vary
-across a mesh triangle, mobjects fixed in frame or in orientation, and filled
-paths that do not lie in a plane.
+images, camera background images, colour fields, colors that vary across a mesh
+triangle, mobjects fixed in frame or in orientation, and filled paths that do not
+lie in a plane.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ from manim.renderer.snapshot import (
     RPath,
     RPoints,
     RSolid,
+    placed_points,
 )
 from manim.utils.transform import Transform
 
@@ -222,7 +226,7 @@ def native_config(
     )
     ambient = np.clip(np.asarray(config.ambient, dtype=float), 0, None)
     return _NativeConfig(
-        ambient_rgb=tuple(float(c) for c in linear_to_srgb(ambient)),
+        ambient_rgb=_vec3(linear_to_srgb(ambient)),
         pixel_width=config.pixel_width,
         pixel_height=config.pixel_height,
         background_rgba=(
@@ -269,6 +273,7 @@ class Converter:
         by uid, the shown camera's id and the shape's width and height.
         """
         self._lighting = (eye(config.camera), config.lights, config.ambient)
+        self._points_view = _PointsView.of(config)
         self._previous, self._current = self._current, {}
         if len(self._styles) > 2 * len(nodes) + 64:
             # Drop the styles of mobjects no longer drawn.
@@ -292,6 +297,22 @@ class Converter:
 
     def _of(self, node: RNode) -> tuple[list[Any], tuple[float, float] | None]:
         key = _key(node)
+        if isinstance(node.payload, RPoints):
+            # Point clouds are drawn as pixel-sized quads facing the camera.
+            view = self._points_view
+            key = (key, view)
+            entry = self._previous.get(node.uid) or self._current.get(node.uid)
+            if entry is not None and entry[0] == key:
+                self._current[node.uid] = entry
+                return entry[1], entry[2]
+            if node.placement is not None:
+                raise CapabilityError(
+                    "The wgpu renderer cannot draw mobjects fixed in frame or in "
+                    "orientation."
+                )
+            made = _points_nodes(node.uid, node.payload, view)
+            self._current[node.uid] = (key, made, None)
+            return made, None
         lit = _lit(node, *self._lighting)
         if lit is not None:
             # Lit paths depend on the lights and the camera, not only on the node.
@@ -330,7 +351,7 @@ def _light(index: int, light: LightState) -> native.RPointLight:
     """
     rgb = linear_to_srgb(np.clip(np.asarray(light.rgb, dtype=float), 0, None))
     return native.RPointLight(
-        Transform(position=tuple(float(c) for c in light.position)),
+        Transform(position=_vec3(light.position)),
         uid=LIGHTS_UID + index,
         color=tuple(float(c) for c in rgb),
         intensity=float(light.intensity),
@@ -353,14 +374,18 @@ def _nodes(
         style = _Style(payload, lit) if lit is not None else _style(node, styles)
         return _path_nodes(node.uid, payload, style), None
     if isinstance(payload, RMesh):
+        if node.transform is not None:
+            # Placed here for now; passing the transform to the native node (and
+            # keeping its mesh) is the next step.
+            payload = payload._replace(
+                points=placed_points(payload.points, node.transform)
+            )
         return _mesh_nodes(node.uid, payload, accumulators), None
     if isinstance(payload, RCameraView):
         shape, size = _view_node(node.uid, payload)
         return [shape], size
-    if isinstance(payload, (RImage, RPoints)):
-        raise CapabilityError(
-            f"The wgpu renderer cannot draw {type(payload).__name__} nodes yet."
-        )
+    if isinstance(payload, RImage):
+        raise CapabilityError("The wgpu renderer cannot draw images yet.")
     raise TypeError(f"Unknown render snapshot payload {type(payload).__name__}.")
 
 
@@ -640,6 +665,130 @@ def _face_outlines(uid: int, mesh: RMesh, points: np.ndarray) -> list[Any]:
         )
         for index, (rgba, part) in enumerate(parts)
     ]
+
+
+# -- point clouds -----------------------------------------------------------------
+
+
+def _vec3(values: Any) -> tuple[float, float, float]:
+    x, y, z = (float(c) for c in values)
+    return x, y, z
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _PointsView:
+    """What the quads of a point cloud depend on besides the cloud: the size of a
+    pixel in scene units at the frame's centre, the factor that turns a cloud's
+    ``stroke_width`` into whole pixels, and the camera's screen axes (the quads
+    face the camera).
+    """
+
+    pixel: float
+    thickness: float
+    right: tuple[float, float, float]
+    up: tuple[float, float, float]
+    #: Under a flat camera, squares are snapped to the pixel grid (as OpenGL
+    #: draws points): the frame's centre and size in pixels; ``None`` otherwise.
+    grid: tuple[tuple[float, float, float], int, int] | None = None
+
+    @classmethod
+    def of(cls, config: RenderConfig) -> _PointsView:
+        camera = config.camera
+        rotation = np.asarray(camera.rotation, dtype=float)
+        height = float(camera.frame_height) / float(getattr(camera, "zoom", 1.0) or 1)
+        reference = sum(config.reference_pixel_size)
+        flat = camera.focal_distance is None
+        return cls(
+            pixel=height / config.pixel_height,
+            thickness=reference / (config.pixel_width + config.pixel_height),
+            right=_vec3(rotation[0]),
+            up=_vec3(rotation[1]),
+            grid=(
+                (_vec3(camera.center), config.pixel_width, config.pixel_height)
+                if flat
+                else None
+            ),
+        )
+
+    def snapped(self, points: np.ndarray, pixels: int) -> np.ndarray:
+        """``points`` moved so that squares ``pixels`` wide around them cover whole
+        pixels (flat cameras only).
+        """
+        if self.grid is None:
+            return points
+        centre, width, height = self.grid
+        offset = points - np.asarray(centre)
+        right, up = np.asarray(self.right), np.asarray(self.up)
+        x = offset @ right / self.pixel + width / 2
+        y = offset @ up / self.pixel + height / 2
+        dx = np.round(x - pixels / 2) + pixels / 2 - x
+        dy = np.round(y - pixels / 2) + pixels / 2 - y
+        return points + (dx[:, None] * right + dy[:, None] * up) * self.pixel
+
+
+#: Uid offset of the quad meshes of a point cloud, one per colour.
+POINTS_UID = 1 << 58
+#: More distinct colours than this are rounded to fewer (16 levels a channel).
+MAX_POINT_COLOURS = 256
+
+
+def _points_nodes(uid: int, cloud: RPoints, view: _PointsView) -> list[Any]:
+    """A point cloud as unlit quads facing the camera, one mesh per colour.
+
+    Points are squares of whole pixels, as the OpenGL renderer draws them:
+    ``max(1, int(1 + (stroke_width - 1) * reference / size))`` pixels, measured at
+    the frame's centre (under a perspective camera, nearer points are drawn the
+    same size in scene units, so a little larger on screen).
+    """
+    points = np.asarray(cloud.points, dtype=float)
+    if len(points) == 0:
+        return []
+    rgbas = np.asarray(cloud.rgbas, dtype=float)
+    if len(rgbas) != len(points) and len(rgbas) != 1:
+        rgbas = np.resize(rgbas, (len(points), 4))
+    pixels = max(1, int(1 + (float(cloud.stroke_width) - 1) * view.thickness))
+    half = 0.5 * pixels * view.pixel
+    right = np.asarray(view.right) * half
+    up = np.asarray(view.up) * half
+    corners = np.array([-right - up, right - up, right + up, -right + up])
+    levels = 255
+    keys = np.round(rgbas * levels).astype(np.int64)
+    if len(keys) == 1 or (keys == keys[0]).all():
+        # One colour (the common case): no grouping needed.
+        colours, which = keys[:1], np.zeros(len(points), dtype=np.int64)
+    else:
+        colours, which = np.unique(keys, axis=0, return_inverse=True)
+    if len(colours) > MAX_POINT_COLOURS:
+        levels = 15
+        keys = np.round(rgbas * levels).astype(np.int64)
+        colours, which = np.unique(keys, axis=0, return_inverse=True)
+    which = which.reshape(-1)
+    nodes = []
+    for index, colour in enumerate(colours):
+        rgba = colour / levels
+        if rgba[3] <= 0:
+            continue
+        group = view.snapped(points[which == index], pixels)
+        count = len(group)
+        vertices = (group[:, None, :] + corners[None]).reshape(-1, 3)
+        base = 4 * np.arange(count)[:, None]
+        triangles = (base + [0, 1, 2, 0, 2, 3]).ravel()
+        normal = np.cross(view.right, view.up)
+        mesh = native.MeshData(vertices, triangles, np.tile(normal, (len(vertices), 1)))
+        material = native.PbrMaterial(
+            base_color=(0.0, 0.0, 0.0),
+            opacity=float(rgba[3]),
+            emissive=tuple(float(c) for c in rgba[:3]),
+        )
+        nodes.append(
+            native.RShape3D(
+                uid=uid + POINTS_UID + (index << PART_SHIFT),
+                mesh=mesh,
+                material=material,
+                cast_shadows=False,
+            )
+        )
+    return nodes
 
 
 # -- camera views -----------------------------------------------------------------

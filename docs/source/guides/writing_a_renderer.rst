@@ -99,9 +99,11 @@ scene. They are drawn as if the camera had its default frame, centered at the
 origin. A fixed mesh hides its own triangles but neither tests against nor
 leaves the depth of anything else.
 
-**Meshes are placed by a transform.** A mesh's points (``RMesh.points``) are where
-it was made; ``node.transform`` is a 4x4 affine matrix that takes them to the scene,
-or ``None`` for none. Moving, rotating or scaling a mesh changes only the transform
+**Meshes and point clouds are placed by a transform.** A mesh's points
+(``RMesh.points``) are where it was made, as are a point cloud's
+(``RPoints.points``); ``node.transform`` is a 4x4 affine matrix that takes them to
+the scene, or ``None`` for none. Moving, rotating or scaling one changes only the
+transform
 (and the ``"transform"`` slot of ``node.versions``), so a renderer can keep what it
 made from the points and place it anew. A renderer that places points itself calls
 :func:`~manim.renderer.snapshot.placed_points`, as the example does:

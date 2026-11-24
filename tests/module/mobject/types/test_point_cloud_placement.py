@@ -211,6 +211,26 @@ def test_a_placed_cloud_with_a_fixed_orientation_is_drawn_where_cairo_draws_it()
     np.testing.assert_allclose(*centres, atol=1.5)
 
 
+@pytest.mark.parametrize("renderer", ["cairo", "opengl"])
+def test_one_colour_for_every_point_is_drawn_as_one_per_point(renderer):
+    if renderer == "cairo":
+        from manim.renderer.cairo import CairoRenderer as Renderer
+    else:
+        from manim.renderer.opengl.renderer import OpenGLRenderer as Renderer
+
+    def draw(rgbas):
+        cloud = _cloud()
+        cloud.rgbas = rgbas
+        with closing(Renderer()) as r:
+            frame = FrameBuilder(160, 90).build(Camera(), [cloud])
+            return r.render(*frame).pixels().astype(int)
+
+    colour = [0.9, 0.3, 0.6, 1.0]
+    one = draw([colour])
+    assert one[..., :3].max() > 200
+    np.testing.assert_array_equal(one, draw(np.tile(colour, (50, 1))))
+
+
 def test_point_clouds_in_groups_move_with_the_group():
     cloud = _cloud()
     group = Group(cloud, _cloud().shift(LEFT))

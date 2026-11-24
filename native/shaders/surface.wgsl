@@ -11,4 +11,3 @@ struct Surface {
     occlusion: f32,
     emissive: vec3<f32>,        // linear radiance
 };
-

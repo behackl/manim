@@ -10,6 +10,12 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ...constants import *
+from ...mobject._placement import (
+    _IDENTITY,
+    _MatrixPlaced,
+    _PlacedPoints,
+    _PlacementField,
+)
 from ...mobject.mobject import Mobject
 from ...utils.bezier import interpolate
 from ...utils.color import (
@@ -23,6 +29,7 @@ from ...utils.color import (
     rgba_to_color,
 )
 from ...utils.iterables import stretch_array_to_length
+from ...utils.paths import straight_path
 from ...utils.versioned_fields import ArrayField, Field
 
 __all__ = ["PMobject", "Mobject1D", "Mobject2D", "PGroup", "PointCloudDot", "Point"]
@@ -36,14 +43,21 @@ if TYPE_CHECKING:
         FloatRGBA_Array,
         FloatRGBALike_Array,
         ManimFloat,
+        PathFuncType,
         Point3D_Array,
         Point3DLike,
         Point3DLike_Array,
     )
 
 
-class PMobject(Mobject):
-    """A disc made of a cloud of Dots
+class PMobject(_MatrixPlaced):
+    """A cloud of points, each drawn as a square of whole pixels.
+
+    Its points are kept where they were made (:attr:`local_points`) and placed by a
+    4x4 affine :attr:`matrix`: shifting, rotating, scaling, stretching and applying a
+    matrix change only the matrix, so renderers can keep what they made from the
+    points. Reading :attr:`points` gives them placed; assigning :attr:`points` sets
+    the local points and resets the matrix.
 
     Examples
     --------
@@ -71,6 +85,11 @@ class PMobject(Mobject):
 
     """
 
+    _local = "local_points"
+    #: The points where the cloud was made, before :attr:`matrix` places them.
+    local_points: ArrayField[Point3D_Array] = _PlacementField(np.float64)
+    #: The local points placed by the matrix.
+    points = _PlacedPoints("local_points")
     rgbas: ArrayField[FloatRGBA_Array] = ArrayField(np.float64)
     stroke_width: Field[float] = Field()
 
@@ -80,7 +99,8 @@ class PMobject(Mobject):
 
     def reset_points(self) -> Self:
         self.rgbas: FloatRGBA_Array = np.zeros((0, 4))
-        self.points: Point3D_Array = np.zeros((0, 3))
+        self.local_points = np.zeros((0, 3))
+        self.matrix = _IDENTITY
         return self
 
     def get_array_attrs(self) -> list[str]:
@@ -228,6 +248,22 @@ class PMobject(Mobject):
         if center is None:
             center = self.get_center()
         return Point(center)
+
+    def interpolate(
+        self,
+        mobject1: Mobject,
+        mobject2: Mobject,
+        alpha: float,
+        path_func: PathFuncType = straight_path(),
+    ) -> Self:
+        """As :meth:`.Mobject.interpolate`. Between two placements of the same local
+        points along a path that moves every point by one affine map, only the matrix
+        is interpolated.
+        """
+        if self._interpolate_placement(mobject1, mobject2, alpha, path_func):
+            self.interpolate_color(mobject1, mobject2, alpha)
+            return self
+        return super().interpolate(mobject1, mobject2, alpha, path_func)
 
     def interpolate_color(
         self, mobject1: Mobject, mobject2: Mobject, alpha: float

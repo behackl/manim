@@ -516,10 +516,10 @@ class SnapshotDrawing:
             run, run_geometry = [], []
             placed = self._placed_target(frame, kind)
             payload = node.payload
-            if shift is not None and not isinstance(payload, RMesh):
+            if shift is not None and not isinstance(payload, (RMesh, RPoints)):
                 payload = payload._replace(points=payload.points + shift)
             if isinstance(payload, RPoints):
-                self._draw_points(placed, payload)
+                self._draw_points(placed, node, payload, shift)
             elif isinstance(payload, RMesh):
                 self._draw_mesh(frame, placed, node, payload, shift)
             elif isinstance(payload, RImage):
@@ -587,7 +587,16 @@ class SnapshotDrawing:
             # kind: how the paths are placed (color fields need "normal").
             self._draw_group(target, kind, group, screen)
 
-    def _draw_points(self, target: DrawTarget, cloud: RPoints) -> None:
+    def _draw_points(
+        self,
+        target: DrawTarget,
+        node: RNode,
+        cloud: RPoints,
+        shift: np.ndarray | None = None,
+    ) -> None:
+        """Draw a point cloud into ``target``, placed in the shader by its node's
+        transform and then moved by ``shift`` (fixed orientation).
+        """
         if len(cloud.points) == 0:
             return
         vertices = np.empty(len(cloud.points), dtype=_POINT_DTYPE)
@@ -598,6 +607,13 @@ class SnapshotDrawing:
             if len(rgbas) == len(cloud.points)
             else np.resize(rgbas, (len(cloud.points), 4))
         )
+        if node.transform is None:
+            linear, offset = _IDENTITY3, np.zeros(3)
+        else:
+            matrix = np.asarray(node.transform, dtype=float)
+            linear, offset = matrix[:3, :3], matrix[:3, 3]
+        if shift is not None:
+            offset = offset + shift
         self._renderer.context.enable(moderngl.PROGRAM_POINT_SIZE)
         size = _point_thickness(target, cloud.stroke_width)
         self._pass(
@@ -607,6 +623,9 @@ class SnapshotDrawing:
             "3f 4f",
             moderngl.POINTS,
             point_size=float(max(1, int(size))),
+            # GLSL matrices are column-major.
+            model_linear=tuple(linear.T.flatten()),
+            model_offset=tuple(offset),
         )
 
     def _draw_mesh(
@@ -891,7 +910,7 @@ class SnapshotDrawing:
         primitive: int,
         indices: IndexArray | None = None,
         depth_test: bool = False,
-        **uniforms: float,
+        **uniforms: Any,
     ) -> None:
         """Draw ``vertices`` with a shader into ``target``, blending over it.
 

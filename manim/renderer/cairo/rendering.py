@@ -31,6 +31,7 @@ from manim.renderer.snapshot import (
     RPath,
     RPoints,
     RStroke,
+    placed_points,
 )
 from manim.utils._path_points import (
     points_equal_2d,
@@ -291,7 +292,7 @@ class _CairoDrawingContext:
             cloud: RPoints = node.payload  # type: ignore[assignment]
             self._display_point_cloud(
                 node,
-                cloud.points,
+                placed_points(cloud.points, node.transform),
                 cloud.rgbas,
                 self._adjusted_thickness(cloud.stroke_width),
             )

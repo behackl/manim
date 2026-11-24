@@ -74,6 +74,7 @@ Mobjects
    manim.mobject.text.text_mobject
    manim.mobject.text.typst_mobject
    manim.mobject.types.image_mobject
+   manim.mobject.types.point_cloud
    manim.mobject.types.point_cloud_mobject
    manim.mobject.types.vectorized_mobject
    manim.mobject.value_tracker

@@ -38,12 +38,14 @@ from manim.renderer.snapshot import (
     RMesh,
     RNode,
     RPath,
+    RPointCloud,
     RPoints,
     RSolidColor,
     placed_points,
 )
 
 from ._path_buffers import Geometry, GradientTable, PathColors, PathPaints, concatenate
+from ._point_clouds import PointClouds
 from ._winding_fill import WindingFill
 from .shader import OVER, Shader
 
@@ -409,6 +411,7 @@ class SnapshotDrawing:
         self._textures = _TextureCache(renderer)
         self._normals = _NormalCache()
         self._meshes = _MeshBuffers(renderer)
+        self._clouds = PointClouds(renderer)
         #: Textures of color fields by grid id (premultiplied RGBA), kept while
         #: they are drawn in consecutive frames.
         self._fields: Generations[GridId, moderngl.Texture] = Generations(
@@ -422,6 +425,7 @@ class SnapshotDrawing:
         self._gradients.release()
         self._textures.release()
         self._meshes.release()
+        self._clouds.release()
         self._fields.clear()
         if self._layer is not None:
             self._layer.release()
@@ -450,6 +454,7 @@ class SnapshotDrawing:
         self._fields.next_frame()
         self._normals.next_frame()
         self._meshes.next_frame()
+        self._clouds.next_frame()
         nodes = list(nodes)
         keys = [node_key(node) for node in nodes]
         view = view_key(
@@ -525,9 +530,13 @@ class SnapshotDrawing:
             run, run_geometry = [], []
             placed = self._placed_target(frame, kind)
             payload = node.payload
-            if shift is not None and not isinstance(payload, (RMesh, RPoints)):
+            if shift is not None and not isinstance(
+                payload, (RMesh, RPoints, RPointCloud)
+            ):
                 payload = payload._replace(points=payload.points + shift)
-            if isinstance(payload, RPoints):
+            if isinstance(payload, RPointCloud):
+                self._clouds.draw(node, payload, placed, shift)
+            elif isinstance(payload, RPoints):
                 self._draw_points(placed, node, payload, shift)
             elif isinstance(payload, RMesh):
                 self._draw_mesh(frame, placed, node, payload, shift)

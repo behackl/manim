@@ -74,6 +74,7 @@ __all__ = [
     "FacingCamera",
     "FixedInFrame",
     "InScene",
+    "PointLook",
     "Payload",
     "Placement",
     "RCameraView",
@@ -84,6 +85,7 @@ __all__ = [
     "RNode",
     "RPaint",
     "RPath",
+    "RPointCloud",
     "RPoints",
     "RSolidColor",
     "STROKE_WIDTH_UNIT",
@@ -193,6 +195,63 @@ class RPoints(NamedTuple):
     stroke_width: float
 
 
+class PointLook(NamedTuple):
+    """How the points of a :class:`RPointCloud` look (``PointCloud``'s style
+    keywords). Renderers raise :class:`~.CapabilityError` for what they cannot draw.
+    """
+
+    #: ``"disc"`` (antialiased), ``"square"`` (whole pixels), ``"sphere"`` (lit
+    #: impostor) or ``"gaussian"`` (a soft splat).
+    shape: str = "disc"
+    #: ``"scene"``: sizes are diameters in scene units; ``"pixels"``: in pixels at
+    #: the frame's reference size (``RenderConfig.reference_pixel_size``), as
+    #: ``stroke_width`` always was.
+    size_units: str = "scene"
+    #: The drawn diameter is kept within these, in pixels.
+    min_pixels: float = 1.0
+    max_pixels: float = 256.0
+    #: ``"over"`` (alpha blending, in index order), ``"add"`` or ``"max"``.
+    blend: str = "over"
+    #: Additive counts in a float target, coloured by ``density_ramp``.
+    density: bool = False
+    #: RGBA stops from no density to the most (``density_scale`` maps counts
+    #: onto them: ``"linear"``, ``"log"`` or ``"normalized"``).
+    density_ramp: tuple[tuple[float, float, float, float], ...] = ()
+    density_scale: str = "log"
+    #: The density shown with the last stop (``"linear"``, ``"log"``).
+    density_max: float = 100.0
+    outline_width: float = 0.0
+    outline_color: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    glow: float = 0.0
+
+
+class RPointCloud(NamedTuple):
+    """A point cloud (:class:`~.PointCloud`): points drawn as discs, squares,
+    spheres or splats, placed by :attr:`RNode.transform` and faded by
+    :attr:`RNode.alpha`.
+
+    Slots: ``"geometry"`` (``points``), ``"colors"`` (``colors``, ``color``),
+    ``"sizes"`` (``sizes``, ``size``), ``"look"``, ``"range"`` (``start``,
+    ``stop``), and the node's ``"transform"``.
+
+    Arrays are shared between copies of a cloud (the same objects): a renderer
+    may keep one upload per array.
+    """
+
+    #: ``(n, 3)``, where the cloud was made.
+    points: Point3D_Array
+    #: ``(n, 4)`` RGBA per point, or ``None``: every point is ``color``.
+    colors: FloatRGBA_Array | None
+    color: FloatRGBA
+    #: ``(n,)`` diameters, or ``None``: every point is ``size``.
+    sizes: np.ndarray | None
+    size: float
+    look: PointLook
+    #: The points shown, by index: ``points[start:stop]``.
+    start: int
+    stop: int
+
+
 class RImage(NamedTuple):
     """A raster image, placed by its corner points: the snapshot of an
     :class:`~.AbstractImageMobject`.
@@ -251,7 +310,7 @@ class RMesh(NamedTuple):
     stroke_width: float
 
 
-Payload = RPath | RPoints | RImage | RCameraView | RMesh
+Payload = RPath | RPoints | RPointCloud | RImage | RCameraView | RMesh
 
 
 # Placements: how a node is placed in the view.
@@ -297,6 +356,10 @@ class RNode(NamedTuple):
     #: frame or orientation; ``None`` for the identity and for every other payload.
     #: Its version is the ``"transform"`` slot.
     transform: np.ndarray | None = None
+    #: Multiplies the opacity of everything the node draws, at drawing time (the
+    #: payload's colours do not include it). Only point clouds set it so far; for
+    #: every other payload it is 1.
+    alpha: float = 1.0
 
     @property
     def is_fixed_in_frame(self) -> bool:

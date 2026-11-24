@@ -37,11 +37,13 @@ from manim.renderer.snapshot import (
     RMesh,
     RNode,
     RPath,
+    RPointCloud,
     RPoints,
     RSolidColor,
     placed_points,
 )
 
+from ._point_clouds import PointClouds
 from ._winding_fill import WindingFill
 from .shader import Shader
 
@@ -390,6 +392,7 @@ class SnapshotDrawing:
         self._textures = _TextureCache(renderer)
         self._normals = _NormalCache()
         self._meshes = _MeshBuffers(renderer)
+        self._clouds = PointClouds(renderer)
         #: The mesh shader of this renderer's context. Kept here: the shader cache
         #: holds one program per name and compiles anew for another context, which
         #: would lose the uniforms set once per target.
@@ -407,6 +410,7 @@ class SnapshotDrawing:
         self._fill.release()
         self._textures.release()
         self._meshes.release()
+        self._clouds.release()
         self._mesh_program = None
         self._mesh_target = None
         self._mesh_lights = False
@@ -440,6 +444,7 @@ class SnapshotDrawing:
         self._textures.next_frame()
         self._normals.next_frame()
         self._meshes.next_frame()
+        self._clouds.next_frame()
         nodes = list(nodes)
         keys = [node_key(node) for node in nodes]
         view = view_key(
@@ -518,9 +523,13 @@ class SnapshotDrawing:
             run, run_geometry = [], []
             self._target = self._placed_target(kind)
             payload = node.payload
-            if shift is not None and not isinstance(payload, (RMesh, RPoints)):
+            if shift is not None and not isinstance(
+                payload, (RMesh, RPoints, RPointCloud)
+            ):
                 payload = payload._replace(points=payload.points + shift)
-            if isinstance(payload, RPoints):
+            if isinstance(payload, RPointCloud):
+                self._clouds.draw(node, payload, self._target, shift)
+            elif isinstance(payload, RPoints):
                 self._draw_points(node, payload, shift)
             elif isinstance(payload, RMesh):
                 self._draw_mesh(node, payload, shift)

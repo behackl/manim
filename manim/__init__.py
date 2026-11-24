@@ -66,6 +66,7 @@ from .mobject.three_d.mesh import *
 from .mobject.three_d.polyhedra import *
 from .mobject.three_d.three_dimensions import *
 from .mobject.types.image_mobject import *
+from .mobject.types.point_cloud import *
 from .mobject.types.point_cloud_mobject import *
 from .mobject.types.vectorized_mobject import *
 from .mobject.value_tracker import *

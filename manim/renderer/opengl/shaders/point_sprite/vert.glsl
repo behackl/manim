@@ -16,6 +16,7 @@ uniform mat3 model_linear;
 uniform vec3 model_offset;
 uniform vec2 pixel_shape;        // the target's size in pixels
 uniform float pixels_per_unit;   // scene units to pixels at the frame (no perspective)
+uniform float model_scale;       // scene sizes are the cloud's: scaled with it
 uniform float size_in_pixels;    // 1: size is in pixels at the reference frame size
 uniform float pixel_scale;       // target size over reference size
 uniform float min_pixels;
@@ -40,7 +41,7 @@ void main(){
     }
     float pixels = size_in_pixels > 0.5
         ? 1.0 + (size - 1.0) * pixel_scale
-        : size * pixels_per_unit * scale;
+        : size * model_scale * pixels_per_unit * scale;
     pixels = clamp(pixels, min_pixels, max_pixels);
     vec2 ndc = center.xy / center.w;
     if (snap > 0.5){

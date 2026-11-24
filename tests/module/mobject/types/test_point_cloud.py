@@ -356,3 +356,29 @@ def test_density_opacity_applies_after_normalising(renderer):
     empty = PointCloud(points[:10], size=0.05, density=True, density_scale="normalized")
     empty.shown_count = 0
     assert _draw(renderer, [empty])[..., :3].max() == 0
+
+
+@RENDERERS
+def test_scene_sizes_scale_with_the_cloud_and_pixel_sizes_do_not(renderer):
+    def width(cloud):
+        lit = _draw(renderer, [cloud])[..., 0] > 128
+        return int(lit.any(axis=0).sum())
+
+    disc = PointCloud(np.zeros((1, 3)), shape="square", size=0.5)
+    pixels = PointCloud(np.zeros((1, 3)), shape="square", size=6, size_units="pixels")
+    one = width(disc)
+    assert width(disc.copy().scale(2)) == pytest.approx(2 * one, abs=1)
+    # A stretch scales by the cube root of the volume: 8 along x is 2.
+    assert width(disc.copy().stretch(8, 0)) == pytest.approx(2 * one, abs=1)
+    assert width(pixels.copy().scale(3)) == width(pixels)
+
+
+def test_size_scale():
+    from manim.renderer.snapshot import size_scale
+
+    assert size_scale(None) == 1
+    rotated = np.identity(4)
+    rotated[:3, :3] = 2 * np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    assert size_scale(rotated) == pytest.approx(2)
+    flat = np.diag([3.0, 0.5, 0.0, 1.0])
+    assert size_scale(flat) == pytest.approx(3)

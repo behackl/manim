@@ -1,8 +1,8 @@
 # python: the classes of manim._native
 
 - `robjects.rs`: the render object classes (`RNode`, `RGroup`,
-  `RClippingGroup`, `RBezierPath`, `RShape2D`, `RCurve3D`, `RShape3D`,
-  `RParticles`, the lights, and their values `Fill`, `Stroke`,
+  `RClippingGroup`, `RBezierPath`, `RShape2D`, `RCurve3D`, `RPointCloud`,
+  `RShape3D`, `RParticles`, the lights, and their values `Fill`, `Stroke`,
   `MeshData`, `Texture`, `SurfaceShader`, `PbrMaterial`), all `frozen`.
 - `renderer.rs`: `WgpuRenderer`, the `Renderer` of
   `manim/renderer/protocol.py`: `render(root, config)` returns an

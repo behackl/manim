@@ -208,6 +208,7 @@ impl Resolver {
             }
             Kind::Shape2D { .. }
             | Kind::Curve3D { .. }
+            | Kind::Points { .. }
             | Kind::Shape3D(_)
             | Kind::Particles { .. } => {
                 let (target, place) = match mask_of {

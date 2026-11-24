@@ -61,6 +61,50 @@ impl Points {
     }
 }
 
+/// A point cloud: square points `size` pixels wide, whatever the distance
+/// (as OpenGL draws points), at `positions` in the node's local space.
+/// `colors` (sRGB and straight alpha) holds one color for every point, or
+/// one per point.
+pub struct PointCloud {
+    pub version: u64,
+    pub positions: Vec<[f32; 3]>,
+    pub colors: Vec<[f32; 4]>,
+    pub size: f32,
+}
+
+impl PointCloud {
+    pub fn new(positions: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, size: f32) -> PointCloud {
+        PointCloud {
+            version: next_version(),
+            positions,
+            colors,
+            size,
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.positions.len()
+    }
+
+    /// Point `index`'s color.
+    pub fn color(&self, index: usize) -> [f32; 4] {
+        match self.colors.len() {
+            1 => self.colors[0],
+            _ => self.colors[index],
+        }
+    }
+
+    /// The smallest box (lowest, highest corner) around every point, in
+    /// the node's own space; None without points.
+    pub fn bounds(&self) -> Option<(DVec3, DVec3)> {
+        let mut points = self.positions.iter().map(|p| DVec3::from(p.map(f64::from)));
+        let first = points.next()?;
+        Some(points.fold((first, first), |(low, high), point| {
+            (low.min(point), high.max(point))
+        }))
+    }
+}
+
 /// A fill: one color and opacity, or lists of them spread evenly over the
 /// points (a gradient along the path), and optionally an image the colors
 /// tint, stretched over the shape's local box around its origin.

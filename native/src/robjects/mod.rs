@@ -46,12 +46,16 @@ pub fn next_version() -> u64 {
 }
 
 /// Where a node sits relative to its parent: scaled first, then rotated,
-/// then moved (`T @ R @ S`, like `Transform` in manim/utils/transform.py).
+/// then moved (`T @ R @ S`, like `Transform` in manim/utils/transform.py),
+/// or, when `affine` is set, that 4x4 affine matrix (shears and mirrors
+/// too: a mobject placed by a matrix); position, rotation and scale are
+/// then not used.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
     pub position: DVec3,
     pub rotation: DQuat,
     pub scale: DVec3,
+    pub affine: Option<DMat4>,
 }
 
 impl Transform {
@@ -59,15 +63,41 @@ impl Transform {
         position: DVec3::ZERO,
         rotation: DQuat::IDENTITY,
         scale: DVec3::ONE,
+        affine: None,
     };
 
     pub fn matrix(&self) -> DMat4 {
-        DMat4::from_scale_rotation_translation(self.scale, self.rotation.normalize(), self.position)
+        match self.affine {
+            Some(matrix) => matrix,
+            None => DMat4::from_scale_rotation_translation(
+                self.scale,
+                self.rotation.normalize(),
+                self.position,
+            ),
+        }
     }
 
-    /// Scaled to nothing on some axis: nothing of the node shows.
+    /// Nothing of the node shows: scaled to nothing on some axis, or (an
+    /// affine matrix) everything mapped to one point.
     pub fn is_flat(&self) -> bool {
-        self.scale.abs().min_element() < 1e-9
+        match self.affine {
+            Some(matrix) => [matrix.x_axis, matrix.y_axis, matrix.z_axis]
+                .iter()
+                .all(|axis| axis.truncate().length() < 1e-9),
+            None => self.scale.abs().min_element() < 1e-9,
+        }
+    }
+
+    /// Its values for `RNode::fingerprint`.
+    fn fingerprint(&self, into: &mut Vec<u64>) {
+        let float = |value: f64| value.to_bits();
+        into.extend(self.position.to_array().map(float));
+        into.extend(self.rotation.to_array().map(float));
+        into.extend(self.scale.to_array().map(float));
+        match self.affine {
+            Some(matrix) => into.extend(matrix.to_cols_array().map(float)),
+            None => into.push(u64::MAX),
+        }
     }
 }
 
@@ -83,6 +113,7 @@ pub struct RNode {
     pub kind: Kind,
 }
 
+#[derive(Clone)]
 pub enum Kind {
     /// `RGroup`: holds other nodes, draws nothing itself.
     Group { children: Vec<Arc<RNode>> },
@@ -114,6 +145,7 @@ pub enum Kind {
 }
 
 /// The points and stroke of an `RShape2D` or `RCurve3D`.
+#[derive(Clone)]
 pub struct Path {
     pub points: Arc<Points>,
     pub stroke: Arc<Stroke>,
@@ -122,6 +154,7 @@ pub struct Path {
 }
 
 /// The mesh and material of an `RShape3D` or `RParticles`.
+#[derive(Clone)]
 pub struct Surface {
     pub mesh: Arc<Mesh>,
     pub material: Arc<Material>,
@@ -178,9 +211,7 @@ impl RNode {
     pub fn fingerprint(&self, into: &mut Vec<u64>) {
         let float = |value: f64| value.to_bits();
         into.push(self.uid);
-        into.extend(self.transform.position.to_array().map(float));
-        into.extend(self.transform.rotation.to_array().map(float));
-        into.extend(self.transform.scale.to_array().map(float));
+        self.transform.fingerprint(into);
         into.push(float(self.alpha));
         match &self.kind {
             Kind::Group { children } => {

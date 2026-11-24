@@ -23,7 +23,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
-use glam::{DQuat, DVec3};
+use glam::{DMat4, DQuat, DVec3};
 
 use crate::robjects::values::POINTS_PER_CURVE;
 use crate::robjects::{
@@ -168,11 +168,27 @@ fn given<'a, 'py>(value: Option<&'a Bound<'py, PyAny>>) -> Option<&'a Bound<'py,
     value.filter(|v| !v.is_none())
 }
 
-/// A `manim.utils.transform.Transform` (identity for None).
+/// A `manim.utils.transform.Transform`, or a 4x4 affine matrix (the last
+/// row 0, 0, 0, 1; shears and mirrors too); the identity for None.
 pub fn transform_from_py(transform: Option<&Bound<'_, PyAny>>) -> PyResult<Transform> {
     let Some(transform) = given(transform) else {
         return Ok(Transform::IDENTITY);
     };
+    if !transform.hasattr("rotation")? {
+        let (shape, data) = array_of::<f64>(transform, "float64")?;
+        let affine_rows = data.len() == 16 && data[12..] == [0.0, 0.0, 0.0, 1.0];
+        if shape != [4, 4] || !affine_rows || data.iter().any(|v| !v.is_finite()) {
+            return Err(PyValueError::new_err(format!(
+                "a transform is a Transform or a finite 4x4 affine matrix (last row 0, 0, 0, 1), got shape {}",
+                shape_text(&shape)
+            )));
+        }
+        let rows: [[f64; 4]; 4] = std::array::from_fn(|r| std::array::from_fn(|c| data[4 * r + c]));
+        return Ok(Transform {
+            affine: Some(DMat4::from_cols_array_2d(&rows).transpose()),
+            ..Transform::IDENTITY
+        });
+    }
     let position: (f64, f64, f64) = transform.getattr("position")?.extract()?;
     let scale: (f64, f64, f64) = transform.getattr("scale")?.extract()?;
     // numpy-quaternion components are (w, x, y, z).
@@ -184,10 +200,15 @@ pub fn transform_from_py(transform: Option<&Bound<'_, PyAny>>) -> PyResult<Trans
         position: DVec3::from(position),
         rotation: DQuat::from_xyzw(rotation[1], rotation[2], rotation[3], rotation[0]),
         scale: DVec3::from(scale),
+        affine: None,
     })
 }
 
 fn transform_to_py<'py>(py: Python<'py>, t: &Transform) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(matrix) = t.affine {
+        let rows: Vec<f64> = matrix.transpose().to_cols_array().to_vec();
+        return read_only(py, rows, &[4, 4]);
+    }
     let q = t.rotation;
     let rotation = py
         .import("quaternion")?
@@ -772,6 +793,20 @@ impl PyRNode {
     #[getter]
     fn alpha(&self) -> f64 {
         self.node.alpha
+    }
+
+    /// This node placed by `transform` instead (a `Transform` or a 4x4
+    /// affine matrix): the same uid, alpha and values, shared, so a
+    /// renderer keeps what it built from them and only places them anew.
+    fn with_transform(slf: &Bound<'_, Self>, transform: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let node = &slf.get().node;
+        let moved = Arc::new(RNode {
+            uid: node.uid,
+            transform: transform_from_py(Some(transform))?,
+            alpha: node.alpha,
+            kind: node.kind.clone(),
+        });
+        wrap(slf.py(), moved)
     }
 
     /// The version of a value field (`points`, `fill`, `stroke`, `mesh`,

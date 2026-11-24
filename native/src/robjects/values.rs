@@ -10,7 +10,7 @@
 //! and kept with the value. Benchmark whether that gains anything where
 //! they are called more than once; keep it only where it does.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use glam::DVec3;
 
@@ -70,6 +70,9 @@ pub struct PointCloud {
     pub positions: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 4]>,
     pub size: f32,
+    /// `bounds()`, computed on first use: a cloud that moves (its node's
+    /// transform changes) is boxed anew every frame, its points never.
+    bounds: OnceLock<Option<(DVec3, DVec3)>>,
 }
 
 impl PointCloud {
@@ -79,6 +82,7 @@ impl PointCloud {
             positions,
             colors,
             size,
+            bounds: OnceLock::new(),
         }
     }
 
@@ -97,11 +101,13 @@ impl PointCloud {
     /// The smallest box (lowest, highest corner) around every point, in
     /// the node's own space; None without points.
     pub fn bounds(&self) -> Option<(DVec3, DVec3)> {
-        let mut points = self.positions.iter().map(|p| DVec3::from(p.map(f64::from)));
-        let first = points.next()?;
-        Some(points.fold((first, first), |(low, high), point| {
-            (low.min(point), high.max(point))
-        }))
+        *self.bounds.get_or_init(|| {
+            let mut points = self.positions.iter().map(|p| DVec3::from(p.map(f64::from)));
+            let first = points.next()?;
+            Some(points.fold((first, first), |(low, high), point| {
+                (low.min(point), high.max(point))
+            }))
+        })
     }
 }
 

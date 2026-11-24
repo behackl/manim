@@ -27,8 +27,8 @@ use glam::{DMat4, DQuat, DVec3};
 
 use crate::robjects::values::POINTS_PER_CURVE;
 use crate::robjects::{
-    new_uid, Fill, Instances, Kind, Light, LightKind, Material, Mesh, Path, PointCloud, Points,
-    RNode, Stroke, Surface, SurfaceShader, Texture, Transform,
+    new_uid, Fill, Instances, Kind, Light, LightKind, Material, Mesh, Path, PointBlend, PointCloud,
+    PointLook, PointShape, Points, RNode, Stroke, Surface, SurfaceShader, Texture, Transform,
 };
 
 // -- conversions ----------------------------------------------------------------
@@ -833,7 +833,7 @@ impl PyRNode {
                 Some(instances.version)
             }
             Kind::Shape3D(s) | Kind::Particles { surface: s, .. } => surface(s),
-            Kind::Points { cloud } if matches!(field, "positions" | "colors") => {
+            Kind::Points { cloud, .. } if matches!(field, "positions" | "colors" | "sizes") => {
                 Some(cloud.version)
             }
             _ => None,
@@ -1158,86 +1158,243 @@ impl PyRCurve3D {
     }
 }
 
-/// Square points of whole pixels: `positions` `(N, 3)` in local space,
-/// `colors` sRGB and straight alpha, `(4,)` for every point or `(N, 4)`
-/// one per point, and `size` the width of a square in pixels, at any
-/// distance (as OpenGL draws points). Squares are placed so their edges
-/// fall on pixel edges. Unlit, and drawn with the shapes and curves, in
-/// painter's order among them.
+/// A point cloud: `positions` `(N, 3)` in local space; `colors` sRGB and
+/// straight alpha, `(4,)` for every point or `(N, 4)` one per point;
+/// `sizes` diameters, `()`/`(1,)` for every point or `(N,)`. Its look:
+/// `shape` ("disc", "square", "sphere", "gaussian"), `size_units`
+/// ("scene", or "pixels": at the reference frame size, times
+/// `pixel_scale`), `min_pixels`, `max_pixels`, `blend` ("over", "add",
+/// "max"), `outline_width` and `outline_color` (a ring, a fraction of the
+/// diameter wide), `glow` (a halo, a fraction of the diameter). The points
+/// `start..stop` show (`stop` None: to the end). `share`, another
+/// `RPointCloud`, gives its data (positions, colors, sizes: the same
+/// values and version) instead of new ones. Unlit, drawn with the shapes
+/// and curves, in painter's order among them.
 #[pyclass(module = "manim._native", name = "RPointCloud", extends = PyRNode, frozen)]
 pub struct PyRPointCloud;
 
-fn cloud_of(object: &Bound<'_, PyAny>) -> PyResult<Arc<PointCloud>> {
-    let Kind::Points { cloud } = &node_of(object)?.kind else {
+fn cloud_of(object: &Bound<'_, PyAny>) -> PyResult<(Arc<PointCloud>, PointLook, u32, u32)> {
+    let Kind::Points {
+        cloud,
+        look,
+        start,
+        stop,
+    } = &node_of(object)?.kind
+    else {
         unreachable!("only point clouds are RPointClouds")
     };
-    Ok(cloud.clone())
+    Ok((cloud.clone(), *look, *start, *stop))
+}
+
+fn choice<T: Copy>(name: &str, value: &str, choices: &[(&str, T)]) -> PyResult<T> {
+    choices
+        .iter()
+        .find(|(key, _)| *key == value)
+        .map(|(_, v)| *v)
+        .ok_or_else(|| {
+            let names: Vec<String> = choices.iter().map(|(k, _)| format!("{k:?}")).collect();
+            PyValueError::new_err(format!(
+                "{name} must be one of {}, got {value:?}",
+                names.join(", ")
+            ))
+        })
 }
 
 #[pymethods]
 impl PyRPointCloud {
     #[new]
-    #[pyo3(signature = (transform=None, *, alpha=1.0, uid=None, positions=None, colors=None, size=1.0))]
+    #[pyo3(signature = (
+        transform=None, *, alpha=1.0, uid=None, positions=None, colors=None, sizes=None,
+        share=None, shape="square", size_units="pixels", pixel_scale=1.0, min_pixels=1.0,
+        max_pixels=256.0, blend="over", outline_width=0.0, outline_color=None, glow=0.0,
+        start=0, stop=None,
+    ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         transform: Option<&Bound<'_, PyAny>>,
         alpha: f64,
         uid: Option<u64>,
         positions: Option<&Bound<'_, PyAny>>,
         colors: Option<&Bound<'_, PyAny>>,
-        size: f32,
+        sizes: Option<&Bound<'_, PyAny>>,
+        share: Option<&Bound<'_, PyAny>>,
+        shape: &str,
+        size_units: &str,
+        pixel_scale: f32,
+        min_pixels: f32,
+        max_pixels: f32,
+        blend: &str,
+        outline_width: f32,
+        outline_color: Option<&Bound<'_, PyAny>>,
+        glow: f32,
+        start: u32,
+        stop: Option<u32>,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let positions = match positions {
-            Some(positions) if positions.len()? > 0 => rows::<f32, 3>(positions, "float32")?,
-            _ => Vec::new(),
+        let cloud = match share {
+            Some(other) => cloud_of(other)?.0,
+            None => Arc::new(cloud_from_py(positions, colors, sizes)?),
         };
-        let colors = match colors {
-            None => vec![[1.0; 4]],
-            Some(colors) => {
-                let (shape, data) = array_of::<f32>(colors, "float32")?;
-                match shape.as_slice() {
-                    [4] => vec![[data[0], data[1], data[2], data[3]]],
-                    [n, 4] if *n == positions.len() || *n == 1 => data
-                        .chunks_exact(4)
-                        .map(|c| [c[0], c[1], c[2], c[3]])
-                        .collect(),
-                    _ => {
-                        return Err(PyValueError::new_err(format!(
-                            "colors must have shape (4,), (1, 4) or ({}, 4), got {}",
-                            positions.len(),
-                            shape_text(&shape)
-                        )))
-                    }
+        let size_in_pixels = choice(
+            "size_units",
+            size_units,
+            &[("scene", false), ("pixels", true)],
+        )?;
+        let outline_color = match outline_color {
+            None => [0.0, 0.0, 0.0, 1.0],
+            Some(color) => {
+                let (_, data) = array_of::<f32>(color, "float32")?;
+                match data.as_slice() {
+                    [r, g, b, a] => [*r, *g, *b, *a],
+                    [r, g, b] => [*r, *g, *b, 1.0],
+                    _ => return Err(PyValueError::new_err("outline_color must be RGB or RGBA")),
                 }
             }
         };
-        if !(size.is_finite() && size >= 0.0) {
-            return Err(PyValueError::new_err(format!(
-                "size must be a number of pixels, got {size}"
-            )));
+        for (name, value) in [
+            ("pixel_scale", pixel_scale),
+            ("min_pixels", min_pixels),
+            ("max_pixels", max_pixels),
+            ("outline_width", outline_width),
+            ("glow", glow),
+        ] {
+            if !(value.is_finite() && value >= 0.0) {
+                return Err(PyValueError::new_err(format!(
+                    "{name} must be a number >= 0, got {value}"
+                )));
+            }
         }
+        let look = PointLook {
+            shape: choice(
+                "shape",
+                shape,
+                &[
+                    ("disc", PointShape::Disc),
+                    ("square", PointShape::Square),
+                    ("sphere", PointShape::Sphere),
+                    ("gaussian", PointShape::Gaussian),
+                ],
+            )?,
+            size_in_pixels,
+            pixel_scale,
+            min_pixels,
+            max_pixels,
+            blend: choice(
+                "blend",
+                blend,
+                &[
+                    ("over", PointBlend::Over),
+                    ("add", PointBlend::Add),
+                    ("max", PointBlend::Max),
+                ],
+            )?,
+            outline_width,
+            outline_color,
+            glow,
+        };
+        let count = cloud.count() as u32;
+        let stop = stop.unwrap_or(count).min(count);
         let kind = Kind::Points {
-            cloud: Arc::new(PointCloud::new(positions, colors, size)),
+            cloud,
+            look,
+            start: start.min(stop),
+            stop,
         };
         Ok(new_node(transform, alpha, uid, kind)?.add_subclass(PyRPointCloud))
     }
 
     #[getter]
     fn positions<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-        let cloud = cloud_of(slf.as_any())?;
+        let (cloud, ..) = cloud_of(slf.as_any())?;
         read_only(slf.py(), flat(&cloud.positions), &[cloud.count(), 3])
     }
 
     #[getter]
     fn colors<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-        let cloud = cloud_of(slf.as_any())?;
+        let (cloud, ..) = cloud_of(slf.as_any())?;
         read_only(slf.py(), flat(&cloud.colors), &[cloud.colors.len(), 4])
     }
 
-    /// The width of a square in pixels.
+    #[getter]
+    fn sizes<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
+        let (cloud, ..) = cloud_of(slf.as_any())?;
+        read_only(slf.py(), cloud.sizes.clone(), &[cloud.sizes.len()])
+    }
+
+    /// The size of every point when they share one (else the first's).
     #[getter]
     fn size(slf: &Bound<'_, Self>) -> PyResult<f32> {
-        Ok(cloud_of(slf.as_any())?.size)
+        Ok(cloud_of(slf.as_any())?.0.size(0))
     }
+
+    #[getter]
+    fn shape(slf: &Bound<'_, Self>) -> PyResult<&'static str> {
+        Ok(match cloud_of(slf.as_any())?.1.shape {
+            PointShape::Disc => "disc",
+            PointShape::Square => "square",
+            PointShape::Sphere => "sphere",
+            PointShape::Gaussian => "gaussian",
+        })
+    }
+
+    /// The shown points, `(start, stop)`.
+    #[getter]
+    fn shown(slf: &Bound<'_, Self>) -> PyResult<(u32, u32)> {
+        let (_, _, start, stop) = cloud_of(slf.as_any())?;
+        Ok((start, stop))
+    }
+}
+
+/// A point cloud's data from Python arrays (see `RPointCloud`).
+fn cloud_from_py(
+    positions: Option<&Bound<'_, PyAny>>,
+    colors: Option<&Bound<'_, PyAny>>,
+    sizes: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PointCloud> {
+    let positions = match positions {
+        Some(positions) if positions.len()? > 0 => rows::<f32, 3>(positions, "float32")?,
+        _ => Vec::new(),
+    };
+    let colors = match colors {
+        None => vec![[1.0; 4]],
+        Some(colors) => {
+            let (shape, data) = array_of::<f32>(colors, "float32")?;
+            match shape.as_slice() {
+                [4] => vec![[data[0], data[1], data[2], data[3]]],
+                [n, 4] if *n == positions.len() || *n == 1 => data
+                    .chunks_exact(4)
+                    .map(|c| [c[0], c[1], c[2], c[3]])
+                    .collect(),
+                _ => {
+                    return Err(PyValueError::new_err(format!(
+                        "colors must have shape (4,), (1, 4) or ({}, 4), got {}",
+                        positions.len(),
+                        shape_text(&shape)
+                    )))
+                }
+            }
+        }
+    };
+    let sizes = match sizes {
+        None => vec![1.0],
+        Some(sizes) => {
+            let (shape, data) = array_of::<f32>(sizes, "float32")?;
+            match shape.as_slice() {
+                [] | [1] => data,
+                [n] if *n == positions.len() => data,
+                _ => {
+                    return Err(PyValueError::new_err(format!(
+                        "sizes must have shape (), (1,) or ({},), got {}",
+                        positions.len(),
+                        shape_text(&shape)
+                    )))
+                }
+            }
+        }
+    };
+    if sizes.iter().any(|s| !(s.is_finite() && *s >= 0.0)) {
+        return Err(PyValueError::new_err("sizes must be numbers >= 0"));
+    }
+    Ok(PointCloud::new(positions, colors, sizes))
 }
 
 fn surface_from_py(

@@ -405,8 +405,8 @@ def test_native_nodes_take_a_transform_or_an_affine_matrix():
 def test_native_point_clouds_check_their_values():
     with pytest.raises(ValueError, match="colors"):
         native.RPointCloud(positions=np.zeros((3, 3)), colors=np.ones((2, 4)))
-    with pytest.raises(ValueError, match="size"):
-        native.RPointCloud(positions=np.zeros((3, 3)), size=-1.0)
+    with pytest.raises(ValueError, match="sizes"):
+        native.RPointCloud(positions=np.zeros((3, 3)), sizes=np.float32(-1.0))
     cloud = native.RPointCloud(positions=np.zeros((3, 3)), colors=np.ones(4))
     assert cloud.colors.shape == (1, 4)
     assert cloud.version("positions") == cloud.version("colors")
@@ -434,7 +434,11 @@ def test_native_point_clouds_fade_with_their_node(monkeypatch):
     def half(uid, cloud, size):
         made = make(uid, cloud, size)
         return native.RPointCloud(
-            uid=uid, positions=made.positions, colors=made.colors, size=size, alpha=0.5
+            uid=uid,
+            positions=made.positions,
+            colors=made.colors,
+            sizes=np.float32(size),
+            alpha=0.5,
         )
 
     cloud = _cloud([[0.0, 0, 0]], [[1, 1, 1, 1]], width=10)
@@ -501,3 +505,148 @@ def test_point_clouds_follow_the_camera():
     with WgpuRenderer() as renderer:
         fresh = renderer.render(*FrameBuilder(W, H).build(camera, [cloud])).pixels()
     np.testing.assert_array_equal(zoomed, fresh.astype(int))
+
+
+# -- PointCloud ------------------------------------------------------------------
+
+
+def _pc_points(n=400, seed=0):
+    return np.random.default_rng(seed).normal(0, 1, (n, 3)) * [1.5, 1, 0]
+
+
+POINT_LOOKS = {
+    "disc": {"shape": "disc", "size": 0.25},
+    "square": {"shape": "square", "size": 5, "size_units": "pixels"},
+    "sphere": {"shape": "sphere", "size": 0.3},
+    "gaussian add": {"shape": "gaussian", "size": 0.3, "blend": "add", "opacity": 0.5},
+    "outline": {
+        "shape": "disc",
+        "size": 0.3,
+        "outline_width": 0.15,
+        "outline_color": "#FFFFFF",
+    },
+    "glow": {"shape": "disc", "size": 0.2, "glow": 0.6, "opacity": 0.7},
+}
+
+
+@pytest.mark.parametrize("look", POINT_LOOKS.values(), ids=POINT_LOOKS.keys())
+def test_point_cloud_looks_are_drawn_as_on_opengl(look):
+    from manim import PINK, PointCloud
+    from manim.renderer.opengl.renderer import OpenGLRenderer
+
+    cloud = PointCloud(_pc_points(), color=PINK, **look)
+    wgpu, opengl = _pixels(WgpuRenderer, [cloud]), _pixels(OpenGLRenderer, [cloud])
+    assert (opengl[..., :3].max(-1) > 30).mean() > 0.02
+    # Antialiased edges differ by a fraction of a pixel; the rest within dither.
+    assert (np.abs(wgpu - opengl)[..., :3].max(-1) > 40).mean() < 0.02
+
+
+def test_point_cloud_opacity_multiplies_the_colour_alpha():
+    from manim import PointCloud
+
+    def centre(opacity):
+        cloud = PointCloud(
+            np.zeros((1, 3)),
+            color=np.array([[1.0, 1.0, 1.0, 0.5]]),
+            size=1.0,
+            opacity=opacity,
+        )
+        return _pixels(WgpuRenderer, [cloud])[H // 2, W // 2, 0]
+
+    assert centre(1.0) == pytest.approx(0.5 * 255, abs=4)
+    assert centre(0.5) == pytest.approx(0.25 * 255, abs=4)
+    assert centre(0.0) <= 1
+
+
+def test_a_point_cloud_sends_its_data_once_while_it_moves_fades_and_restyles():
+    from manim import PointCloud
+
+    cloud = PointCloud(_pc_points(), values=np.arange(400.0), size=0.1)
+    converter = Converter()
+    first = _native_cloud(converter, _frame([cloud]), cloud.uid)
+    cloud.shift(RIGHT).set_opacity(0.4).set_point_style(shape="gaussian", glow=0.3)
+    cloud.shown_first, cloud.shown_count = 10, 50
+    later = _native_cloud(converter, _frame([cloud]), cloud.uid)
+    for field in ("positions", "colors", "sizes"):
+        assert later.version(field) == first.version(field)
+    assert later.shape == "gaussian"
+    assert later.shown == (10, 60)
+    assert later.alpha == pytest.approx(0.4)
+
+
+def test_point_cloud_pixel_sizes_are_meant_at_the_reference_size():
+    import dataclasses
+    from contextlib import closing
+
+    from manim import PointCloud
+
+    cloud = PointCloud(np.zeros((1, 3)), shape="square", size_units="pixels", size=9)
+
+    def width(size):
+        nodes, config = FrameBuilder(*size).build(Camera(), [cloud])
+        config = dataclasses.replace(config, reference_pixel_size=(1920, 1080))
+        with closing(WgpuRenderer()) as renderer:
+            lit = renderer.render(nodes, config).pixels()[..., 0] > 128
+        return int(lit.any(axis=0).sum())
+
+    assert width((1920, 1080)) == 9
+    assert width((480, 270)) == 3
+
+
+def test_a_point_cloud_range_draws_only_those_points():
+    from manim import PointCloud
+
+    points = np.column_stack([np.linspace(-6, 6, 13), np.zeros(13), np.zeros(13)])
+    cloud = PointCloud(points, shape="square", size_units="pixels", size=4)
+    cloud.shown_first, cloud.shown_count = 3, 4
+    lit = _pixels(WgpuRenderer, [cloud])[..., 0] > 128
+    columns = np.flatnonzero(lit.any(axis=0))
+    groups = np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1)
+    centres = [g.mean() for g in groups]
+    expected = [W / 2 + x * W / (8 * W / H) for x in (-3, -2, -1, 0)]
+    np.testing.assert_allclose(centres, expected, atol=2)
+
+
+def test_point_cloud_spheres_hide_the_spheres_behind_them():
+    from manim import PointCloud
+
+    points = np.array([[0.0, 0, 1], [0.05, 0, -1]])
+    colors = np.array([[1.0, 0, 0, 1], [0, 0, 1.0, 1]])
+    for shape, front_shows in (("sphere", True), ("disc", False)):
+        cloud = PointCloud(points, color=colors, size=0.6, shape=shape)
+        centre = _pixels(WgpuRenderer, [cloud])[H // 2, W // 2, :3]
+        assert (centre[0] > centre[2]) == front_shows, shape
+
+
+def test_density_point_clouds_raise_on_wgpu_for_now():
+    from manim import PointCloud
+
+    with pytest.raises(CapabilityError, match="density"):
+        _pixels(WgpuRenderer, [PointCloud(_pc_points(), density=True)])
+
+
+def test_a_point_cloud_restyled_after_being_drawn_is_drawn_in_its_new_look():
+    from manim import PINK, PointCloud
+
+    cloud = PointCloud(_pc_points(), color=PINK, size=0.25)
+    with WgpuRenderer() as renderer:
+        renderer.render(*_frame([cloud]))
+        # The look only (the data stays: only the look records are written).
+        cloud.set_point_style(shape="gaussian", glow=0.4)
+        restyled = renderer.render(*_frame([cloud])).pixels().astype(int)
+    np.testing.assert_array_equal(restyled, _pixels(WgpuRenderer, [cloud]))
+
+
+def test_point_cloud_scene_sizes_scale_with_the_cloud():
+    from manim import PointCloud
+
+    def width(cloud):
+        lit = _pixels(WgpuRenderer, [cloud])[..., 0] > 128
+        return int(lit.any(axis=0).sum())
+
+    disc = PointCloud(np.zeros((1, 3)), shape="square", size=0.5)
+    pixels = PointCloud(np.zeros((1, 3)), shape="square", size=6, size_units="pixels")
+    one = width(disc)
+    assert width(disc.copy().scale(2)) == pytest.approx(2 * one, abs=1)
+    assert width(disc.copy().stretch(8, 0)) == pytest.approx(2 * one, abs=1)
+    assert width(pixels.copy().scale(3)) == width(pixels)

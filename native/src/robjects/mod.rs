@@ -31,6 +31,78 @@ pub use values::{
     Fill, Instances, Material, Mesh, PointCloud, Points, Stroke, SurfaceShader, Texture,
 };
 
+/// How the points of a point cloud look (`RPointCloud`'s keywords).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointLook {
+    pub shape: PointShape,
+    /// Sizes are in pixels at the reference frame size (scaled by
+    /// `pixel_scale`, the frame's size over the reference size, as stroke
+    /// widths are); otherwise in scene units.
+    pub size_in_pixels: bool,
+    pub pixel_scale: f32,
+    /// The drawn diameter is kept within these, in pixels.
+    pub min_pixels: f32,
+    pub max_pixels: f32,
+    pub blend: PointBlend,
+    /// A ring inside the edge, as a fraction of the diameter.
+    pub outline_width: f32,
+    pub outline_color: [f32; 4],
+    /// A halo outside the edge, its reach as a fraction of the diameter.
+    pub glow: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointShape {
+    /// An antialiased disc.
+    Disc = 0,
+    /// A square of whole pixels, snapped to the pixel grid (OpenGL points).
+    Square = 1,
+    /// A disc shaded as a ball; hides the points behind it.
+    Sphere = 2,
+    /// A soft gaussian splat.
+    Gaussian = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PointBlend {
+    /// Alpha blending, in index order.
+    Over = 0,
+    /// Colors add up.
+    Add = 1,
+    /// The brightest wins, per channel.
+    Max = 2,
+}
+
+impl PointLook {
+    /// Square points of whole pixels, sizes in pixels at the frame's size.
+    pub const PIXELS: PointLook = PointLook {
+        shape: PointShape::Square,
+        size_in_pixels: true,
+        pixel_scale: 1.0,
+        min_pixels: 1.0,
+        max_pixels: 256.0,
+        blend: PointBlend::Over,
+        outline_width: 0.0,
+        outline_color: [0.0, 0.0, 0.0, 1.0],
+        glow: 0.0,
+    };
+
+    fn fingerprint(&self, into: &mut Vec<u64>) {
+        let float = |value: f32| u64::from(value.to_bits());
+        into.extend([
+            self.shape as u64,
+            self.size_in_pixels as u64,
+            float(self.pixel_scale),
+            float(self.min_pixels),
+            float(self.max_pixels),
+            self.blend as u64,
+            float(self.outline_width),
+            float(self.glow),
+        ]);
+        into.extend(self.outline_color.map(float));
+    }
+}
+
 static NEXT_UID: AtomicU64 = AtomicU64::new(1);
 static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
 
@@ -130,9 +202,15 @@ pub enum Kind {
     Shape2D { path: Path, fill: Arc<Fill> },
     /// `RCurve3D`: a stroked path in 3D whose ribbon faces the camera.
     Curve3D { path: Path },
-    /// `RPointCloud`: square points of whole pixels, drawn with the
-    /// shapes and curves (in painter's order among them, unlit).
-    Points { cloud: Arc<PointCloud> },
+    /// `RPointCloud`: points drawn with the shapes and curves (in
+    /// painter's order among them, unlit), as `look` says; the points
+    /// `start..stop` of `cloud` show.
+    Points {
+        cloud: Arc<PointCloud>,
+        look: PointLook,
+        start: u32,
+        stop: u32,
+    },
     /// `RShape3D`: a lit triangle mesh.
     Shape3D(Surface),
     /// `RParticles`: many copies of one mesh.
@@ -241,8 +319,14 @@ impl RNode {
                 into.push(3);
                 path.fingerprint(into);
             }
-            Kind::Points { cloud } => {
-                into.extend([7, cloud.version]);
+            Kind::Points {
+                cloud,
+                look,
+                start,
+                stop,
+            } => {
+                into.extend([7, cloud.version, u64::from(*start), u64::from(*stop)]);
+                look.fingerprint(into);
             }
             Kind::Shape3D(surface) => {
                 into.push(4);

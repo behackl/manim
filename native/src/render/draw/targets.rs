@@ -8,7 +8,9 @@
 //!             marking the pixels on edges
 //! vector      multisampled premultiplied RGBA (half floats) of 2D shapes,
 //!             curves and point clouds, depth-tested against the G-buffer
-//!             depth, resolved
+//!             depth, resolved; translucent point clouds are drawn onto
+//!             the resolved layer, and the shapes after them into
+//!             `vector over` (resolved too), which is put over it
 //! ```
 //!
 //! The resolved `lit` and `vector` textures are the renderer's output; the
@@ -30,6 +32,8 @@ pub struct RenderTargets {
     pub vector: wgpu::Texture,
     lit_view: wgpu::TextureView,
     vector_view: wgpu::TextureView,
+    /// Shapes drawn with MSAA after resolved points, put over `vector`.
+    pub vector_over_view: wgpu::TextureView,
     lit_msaa: Option<wgpu::TextureView>,
     edges: Option<wgpu::TextureView>,
     vector_msaa: Option<wgpu::TextureView>,
@@ -108,6 +112,7 @@ impl RenderTargets {
         let output = ATTACHMENT | SAMPLED | wgpu::TextureUsages::COPY_SRC;
         let lit = texture("lit", HDR_FORMAT, 1, output, 1);
         let vector = texture("vector", VECTOR_FORMAT, 1, output, 1);
+        let vector_over = texture("vector over", VECTOR_FORMAT, 1, ATTACHMENT | SAMPLED, 1);
 
         // One layer per clip scope, sampled by clipped content. Mask passes
         // cannot render into it while it is bound for sampling, so they
@@ -141,6 +146,7 @@ impl RenderTargets {
             vector_depth_view,
             lit_view: view(&lit),
             vector_view: view(&vector),
+            vector_over_view: view(&vector_over),
             lit,
             vector,
             lit_msaa: msaa("lit msaa", HDR_FORMAT),
@@ -236,14 +242,40 @@ impl RenderTargets {
         color(&self.vector_view, self.vector_msaa.as_ref())
     }
 
+    /// The resolved vector layer.
+    pub fn vector_view(&self) -> &wgpu::TextureView {
+        &self.vector_view
+    }
+
+    /// The resolved vector layer as it is, to draw onto without MSAA.
+    pub fn resolved_vector_attachment(&self) -> wgpu::RenderPassColorAttachment<'_> {
+        let mut attachment = clear_color(&self.vector_view, None);
+        attachment.ops.load = wgpu::LoadOp::Load;
+        attachment
+    }
+
+    /// Shapes after resolved points: drawn with MSAA into a cleared layer,
+    /// resolved into `vector over`.
+    pub fn vector_over_attachment(&self) -> wgpu::RenderPassColorAttachment<'_> {
+        color(&self.vector_over_view, self.vector_msaa.as_ref())
+    }
+
     /// The meshes' depth buffer, written by the geometry pass.
     pub fn depth_attachment(&self) -> wgpu::RenderPassDepthStencilAttachment<'_> {
         depth(&self.depth_view)
     }
 
-    /// The vector pass's own depth buffer (painter's-order layers).
-    pub fn vector_depth_attachment(&self) -> wgpu::RenderPassDepthStencilAttachment<'_> {
-        depth(&self.vector_depth_view)
+    /// The vector pass's own depth buffer (painter's-order layers),
+    /// cleared, or (`keep`) as the steps before left it.
+    pub fn vector_depth_attachment(
+        &self,
+        keep: bool,
+    ) -> wgpu::RenderPassDepthStencilAttachment<'_> {
+        let mut attachment = depth(&self.vector_depth_view);
+        if keep {
+            attachment.depth_ops.as_mut().unwrap().load = wgpu::LoadOp::Load;
+        }
+        attachment
     }
 }
 

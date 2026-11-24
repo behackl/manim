@@ -11,6 +11,9 @@
 //   stroke draw: instance_count = number of curves, one instance per cubic
 //                curve; vertex_index enumerates procedurally generated
 //                ribbon / joint / cap triangles (see `stroke_vertex`).
+//   points draw: instance_count = 1, six vertices per point of a point
+//                cloud, whose points sit in `stroke_points` (see
+//                `point_vertex`).
 //
 // Depth ordering of flat 2D shapes: every object gets a `layer` from its
 // painter's order. The fragment shader pulls the depth slightly towards the
@@ -73,11 +76,12 @@ const FLAG_FRONT_ONLY: u32 = 2u;
 
 const KIND_FILL: u32 = 0u;
 const KIND_STROKE: u32 = 1u;
+const KIND_POINTS: u32 = 2u;
 
 struct Instance {
     kind: u32,
     object: u32,
-    curve: u32,                 // stroke only: index into `stroke_curves`
+    curve: u32,                 // stroke: index into `stroke_curves`; points: the first point
     _pad: u32,
 };
 
@@ -89,6 +93,7 @@ struct FillVertex {
     t: f32,                     // parameter on the source cubic
 };
 
+// Also a point of a point cloud: `width` is then its size in pixels.
 struct StrokePoint {
     position: vec3<f32>,        // local; z = 0 for Shape2D
     width: f32,                 // full stroke width in world units
@@ -200,6 +205,8 @@ fn vs_main(
     var out: VertexOutput;
     if instance.kind == KIND_FILL {
         out = fill_vertex(object, vertex_index);
+    } else if instance.kind == KIND_POINTS {
+        out = point_vertex(object, instance.curve, vertex_index);
     } else {
         out = stroke_vertex(object, stroke_curves[instance.curve], vertex_index);
     }
@@ -372,6 +379,45 @@ fn fill_vertex(object: Object, vertex_index: u32) -> VertexOutput {
     out.view = object.view;
     // The plane is centered on the local origin; texture rows go down.
     out.picture = vec2<f32>(0.5, 0.5) + vec2<f32>(1.0, -1.0) * vertex.position * object.view_scale;
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Points: a square of whole pixels per point of a point cloud, as OpenGL
+// draws points (gl_PointSize): `width` pixels wide at any distance, and
+// placed so that its edges fall on pixel edges, which makes it cover
+// exactly the pixels whose centers are inside it.
+// ---------------------------------------------------------------------------
+
+/// Corners of the two triangles of a point's square, in half sizes.
+const POINT_CORNERS = array<vec2<f32>, 6>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+);
+
+fn point_vertex(object: Object, first_point: u32, vertex_index: u32) -> VertexOutput {
+    let point = stroke_points[first_point + vertex_index / 6u];
+    var out: VertexOutput;
+    out.view = NO_VIEW;
+    out.picture = vec2<f32>(0.0);
+    out.layer = object.layer;
+    out.clip = object.clip;
+    out.edge = 0.0;
+    out.color = faded(point.color, object);
+    let center = project((object.model * vec4<f32>(point.position, 1.0)).xyz);
+    if center.w <= 0.0 {
+        out.clip_position = CULLED;
+        return out;
+    }
+    // In pixels from the frame's lower left corner (the square is
+    // symmetric, so which way rows count does not matter).
+    let size = frame.viewport.xy;
+    let pixel = (center.xy / center.w * 0.5 + 0.5) * size;
+    let half = 0.5 * point.width;
+    let snapped = round(pixel - half) + half;
+    let corner = snapped + POINT_CORNERS[vertex_index % 6u] * half;
+    let ndc = corner / size * 2.0 - 1.0;
+    out.clip_position = vec4<f32>(ndc * center.w, center.z, center.w);
     return out;
 }
 

@@ -27,8 +27,8 @@ use glam::{DQuat, DVec3};
 
 use crate::robjects::values::POINTS_PER_CURVE;
 use crate::robjects::{
-    new_uid, Fill, Instances, Kind, Light, LightKind, Material, Mesh, Path, Points, RNode, Stroke,
-    Surface, SurfaceShader, Texture, Transform,
+    new_uid, Fill, Instances, Kind, Light, LightKind, Material, Mesh, Path, PointCloud, Points,
+    RNode, Stroke, Surface, SurfaceShader, Texture, Transform,
 };
 
 // -- conversions ----------------------------------------------------------------
@@ -798,6 +798,9 @@ impl PyRNode {
                 Some(instances.version)
             }
             Kind::Shape3D(s) | Kind::Particles { surface: s, .. } => surface(s),
+            Kind::Points { cloud } if matches!(field, "positions" | "colors") => {
+                Some(cloud.version)
+            }
             _ => None,
         };
         version.ok_or_else(|| PyValueError::new_err(format!("no versioned field {field:?}")))
@@ -829,6 +832,7 @@ pub fn wrap(py: Python<'_>, node: Arc<RNode>) -> PyResult<Py<PyAny>> {
         )?
         .into_any(),
         Kind::Shape3D(_) => Py::new(py, base.add_subclass(PyRShape3D))?.into_any(),
+        Kind::Points { .. } => Py::new(py, base.add_subclass(PyRPointCloud))?.into_any(),
         Kind::Particles { .. } => {
             Py::new(py, base.add_subclass(PyRShape3D).add_subclass(PyRParticles))?.into_any()
         }
@@ -1116,6 +1120,88 @@ impl PyRCurve3D {
         Ok(new_node(transform, alpha, uid, kind)?
             .add_subclass(PyRBezierPath)
             .add_subclass(PyRCurve3D))
+    }
+}
+
+/// Square points of whole pixels: `positions` `(N, 3)` in local space,
+/// `colors` sRGB and straight alpha, `(4,)` for every point or `(N, 4)`
+/// one per point, and `size` the width of a square in pixels, at any
+/// distance (as OpenGL draws points). Squares are placed so their edges
+/// fall on pixel edges. Unlit, and drawn with the shapes and curves, in
+/// painter's order among them.
+#[pyclass(module = "manim._native", name = "RPointCloud", extends = PyRNode, frozen)]
+pub struct PyRPointCloud;
+
+fn cloud_of(object: &Bound<'_, PyAny>) -> PyResult<Arc<PointCloud>> {
+    let Kind::Points { cloud } = &node_of(object)?.kind else {
+        unreachable!("only point clouds are RPointClouds")
+    };
+    Ok(cloud.clone())
+}
+
+#[pymethods]
+impl PyRPointCloud {
+    #[new]
+    #[pyo3(signature = (transform=None, *, alpha=1.0, uid=None, positions=None, colors=None, size=1.0))]
+    fn new(
+        transform: Option<&Bound<'_, PyAny>>,
+        alpha: f64,
+        uid: Option<u64>,
+        positions: Option<&Bound<'_, PyAny>>,
+        colors: Option<&Bound<'_, PyAny>>,
+        size: f32,
+    ) -> PyResult<PyClassInitializer<Self>> {
+        let positions = match positions {
+            Some(positions) if positions.len()? > 0 => rows::<f32, 3>(positions, "float32")?,
+            _ => Vec::new(),
+        };
+        let colors = match colors {
+            None => vec![[1.0; 4]],
+            Some(colors) => {
+                let (shape, data) = array_of::<f32>(colors, "float32")?;
+                match shape.as_slice() {
+                    [4] => vec![[data[0], data[1], data[2], data[3]]],
+                    [n, 4] if *n == positions.len() || *n == 1 => data
+                        .chunks_exact(4)
+                        .map(|c| [c[0], c[1], c[2], c[3]])
+                        .collect(),
+                    _ => {
+                        return Err(PyValueError::new_err(format!(
+                            "colors must have shape (4,), (1, 4) or ({}, 4), got {}",
+                            positions.len(),
+                            shape_text(&shape)
+                        )))
+                    }
+                }
+            }
+        };
+        if !(size.is_finite() && size >= 0.0) {
+            return Err(PyValueError::new_err(format!(
+                "size must be a number of pixels, got {size}"
+            )));
+        }
+        let kind = Kind::Points {
+            cloud: Arc::new(PointCloud::new(positions, colors, size)),
+        };
+        Ok(new_node(transform, alpha, uid, kind)?.add_subclass(PyRPointCloud))
+    }
+
+    #[getter]
+    fn positions<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
+        let cloud = cloud_of(slf.as_any())?;
+        read_only(slf.py(), flat(&cloud.positions), &[cloud.count(), 3])
+    }
+
+    #[getter]
+    fn colors<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
+        let cloud = cloud_of(slf.as_any())?;
+        read_only(slf.py(), flat(&cloud.colors), &[cloud.colors.len(), 4])
+    }
+
+    /// The width of a square in pixels.
+    #[getter]
+    fn size(slf: &Bound<'_, Self>) -> PyResult<f32> {
+        Ok(cloud_of(slf.as_any())?.size)
     }
 }
 
@@ -1504,6 +1590,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRCurve3D>()?;
     module.add_class::<PyRShape3D>()?;
     module.add_class::<PyRParticles>()?;
+    module.add_class::<PyRPointCloud>()?;
     module.add_class::<PyRLight>()?;
     module.add_class::<PyRDirectionalLight>()?;
     module.add_class::<PyRPointLight>()?;

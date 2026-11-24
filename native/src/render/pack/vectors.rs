@@ -13,6 +13,11 @@
 //!                for joints
 //! ```
 //!
+//! A point cloud (`RPointCloud`) is a leaf like a path: one object entry,
+//! its points in `stroke_points` (a point record is the size of a stroke
+//! point: position, width in pixels, color) and one instance, drawn as
+//! six vertices per point (vector.wgsl's `point_vertex`).
+//!
 //! From one frame to the next usually only a few transforms change, so the
 //! records stay in arenas that mirror the GPU buffers, with one slot per
 //! node (its uid, and whether it is drawn as a mask). The scene's store
@@ -77,9 +82,52 @@ use crate::render::pack::casters::shadow_lists;
 use crate::render::pack::shapes::strokes::{resample, stroke_records, StrokeStyle};
 use crate::render::pack::shapes::tessellation::tessellate_fill;
 use crate::render::pack::store::Changes;
-use crate::render::packet::records::{self, DrawIndirect, Instance, Object, StrokeCurve};
+use crate::render::packet::records::{
+    self, CloudPoint, DrawIndirect, Instance, Object, StrokeCurve,
+};
 use crate::render::packet::{DrawList, VectorDraws};
-use crate::robjects::{Fill, Kind, Path, Points, Texture};
+use crate::robjects::{Fill, Kind, Path, PointCloud, Points, Texture};
+
+/// What a vector leaf draws: a path (with a fill for shapes) or a point
+/// cloud.
+#[derive(Clone, Copy)]
+enum Leaf<'a> {
+    Path(&'a Path, Option<&'a Fill>),
+    Cloud(&'a PointCloud),
+}
+
+impl<'a> Leaf<'a> {
+    fn of(kind: &'a Kind) -> Option<Leaf<'a>> {
+        match kind {
+            Kind::Shape2D { path, fill } => Some(Leaf::Path(path, Some(fill))),
+            Kind::Curve3D { path } => Some(Leaf::Path(path, None)),
+            Kind::Points { cloud } => Some(Leaf::Cloud(cloud)),
+            _ => None,
+        }
+    }
+
+    /// The version of its geometry (a path's points, a cloud's points).
+    fn version(&self) -> u64 {
+        match self {
+            Leaf::Path(path, _) => path.points.version,
+            Leaf::Cloud(cloud) => cloud.version,
+        }
+    }
+
+    fn casts_shadows(&self) -> bool {
+        match self {
+            Leaf::Path(path, _) => path.cast_shadows,
+            Leaf::Cloud(_) => false,
+        }
+    }
+
+    fn fill(&self) -> Option<&'a Fill> {
+        match self {
+            Leaf::Path(_, fill) => *fill,
+            Leaf::Cloud(_) => None,
+        }
+    }
+}
 
 /// Where one path's records live, and what they were built from.
 struct Slot {
@@ -103,6 +151,8 @@ struct Slot {
     curves_first: usize,
     curves_count: usize,
     stroke_instances: Option<usize>,
+    /// A point cloud's instance (its points are the stroke points' range).
+    cloud_instance: Option<usize>,
 }
 
 impl Slot {
@@ -126,6 +176,7 @@ impl Slot {
             curves_first: 0,
             curves_count: 0,
             stroke_instances: None,
+            cloud_instance: None,
         }
     }
 }
@@ -372,10 +423,13 @@ impl ItemState {
     }
 }
 
-/// The world box of a path leaf (`world_box`); None for anything else.
+/// The world box of a path leaf (`world_box`) or a point cloud's (its
+/// squares reach a few pixels past it, which `VIEW_MARGIN` covers); None
+/// for anything else.
 fn item_box(item: &DrawItem) -> Option<Bounds> {
     match &item.node.kind {
         Kind::Shape2D { path, .. } | Kind::Curve3D { path } => world_box(path, &item.world),
+        Kind::Points { cloud } => placed_box(cloud.bounds()?, &item.world),
         _ => None,
     }
 }
@@ -555,20 +609,22 @@ impl VectorPacker {
             return;
         }
         let node = &item.node;
-        let (path, fill) = match &node.kind {
-            Kind::Shape2D { path, fill } => (path, Some(fill.as_ref())),
-            Kind::Curve3D { path } => (path, None),
-            _ => return,
+        let Some(leaf) = Leaf::of(&node.kind) else {
+            return;
         };
+        let fill = leaf.fill();
         if frame.hide_camera_views && frame.camera_views.contains_key(&node.uid) {
             return;
         }
         if state.moved {
-            let points = &path.points;
-            let center = *self
-                .paths
-                .centers
-                .get_or_build(node.uid, points.version, || path_center(points));
+            let center =
+                *self
+                    .paths
+                    .centers
+                    .get_or_build(node.uid, leaf.version(), || match leaf {
+                        Leaf::Path(path, _) => path_center(&path.points),
+                        Leaf::Cloud(cloud) => cloud_center(cloud),
+                    });
             state.center = item.world.transform_point3(center);
             state.moved = false;
         }
@@ -576,7 +632,7 @@ impl VectorPacker {
         // back, or show in another view this packer packs); one without
         // gets none. Casters and masks matter out of view where meshes
         // are: a caster's shadow and a mask's cut can fall into it.
-        state.casts_shadow = path.cast_shadows && mask_of == NO_CLIP;
+        state.casts_shadow = leaf.casts_shadows() && mask_of == NO_CLIP;
         state.image = fill.is_some_and(|fill| fill.image.is_some());
         let matters_outside = culling.keep_casters && (state.casts_shadow || mask_of != NO_CLIP);
         if !matters_outside && !state.bounds.is_some_and(|bounds| culling.shows(bounds)) {
@@ -587,7 +643,7 @@ impl VectorPacker {
         let volatile = state.image
             || (!frame.camera_views.is_empty() && frame.camera_views.contains_key(&node.uid));
         if state.stale || volatile {
-            state.draws = self.records(frame, item, path, fill, mask_of, front_only, images);
+            state.draws = self.records(frame, item, leaf, mask_of, front_only, images);
             state.stale = false;
         }
         state.push_draws(frame, draws);
@@ -600,25 +656,28 @@ impl VectorPacker {
         &mut self,
         frame: &VectorFrame,
         item: &DrawItem,
-        path: &Path,
-        fill: Option<&Fill>,
+        leaf: Leaf,
         mask_of: i32,
         front_only: bool,
         images: &mut Vec<Arc<Texture>>,
     ) -> [Option<Draw>; 2] {
         let node = &item.node;
-        let curve_count = path.points.count() / 4;
-        if curve_count == 0 {
+        let fill = leaf.fill();
+        let count = match leaf {
+            Leaf::Path(path, _) => path.points.count() / 4,
+            Leaf::Cloud(cloud) => cloud.count(),
+        };
+        if count == 0 {
             return [None, None];
         }
         let key = (node.uid, mask_of);
-        let casts_shadow = path.cast_shadows && mask_of == NO_CLIP;
+        let casts_shadow = leaf.casts_shadows() && mask_of == NO_CLIP;
         if !self.slots.contains_key(&key) {
             let page = self.page_with_room(&[1, 0, 0, 0, 0, 0]);
             let object = self.pages[page].object_slot();
             self.slots.insert(key, Slot::new(page, object));
         }
-        let points_version = path.points.version;
+        let points_version = leaf.version();
         let mut slot = self.slots.remove(&key).unwrap();
         if slot.points_version != points_version {
             // New geometry: every range built from the points moves.
@@ -629,18 +688,17 @@ impl VectorPacker {
         }
         if item.alpha > 0.0 {
             // The records about to be placed must fit the slot's page.
-            let need = self.records_needed(node.uid, path, fill, &slot);
+            let need = self.records_needed(node.uid, leaf, &slot);
             if !self.pages[slot.page].fits(&need, self.budget) {
-                slot = self.move_to_page_with_room(slot, node.uid, path, fill);
+                slot = self.move_to_page_with_room(slot, node.uid, leaf);
             }
         }
 
         let layer = 2 * item.order;
-        let is_shape2d = fill.is_some();
-        let flags = (if is_shape2d {
-            0
-        } else {
+        let flags = (if matches!(leaf, Leaf::Path(_, None)) {
             records::FLAG_CAMERA_FACING
+        } else {
+            0
         }) | (if front_only {
             records::FLAG_FRONT_ONLY
         } else {
@@ -649,7 +707,10 @@ impl VectorPacker {
         let image = fill.and_then(|fill| fill.image.as_ref());
         let view = match (frame.camera_views.get(&node.uid), image) {
             (Some(view), _) => *view,
-            (None, Some(image)) => image_view(images, image, &path.points),
+            (None, Some(image)) => match leaf {
+                Leaf::Path(path, _) => image_view(images, image, &path.points),
+                Leaf::Cloud(_) => unreachable!("clouds have no fill"),
+            },
             (None, None) => NOT_A_VIEW,
         };
         let placement = (layer, item.clip, flags, item.alpha, view);
@@ -670,10 +731,18 @@ impl VectorPacker {
         }
 
         let clipped = item.clip != NO_CLIP;
-        let fill =
-            fill.and_then(|fill| self.fill(frame, node.uid, &path.points, fill, &mut slot, layer));
-        let stroke = self.stroke(node.uid, path, &mut slot, layer + 1, curve_count);
-        let mut draws = [fill, stroke];
+        let mut draws = match leaf {
+            Leaf::Path(path, fill) => {
+                let fill = fill.and_then(|fill| {
+                    self.fill(frame, node.uid, &path.points, fill, &mut slot, layer)
+                });
+                [
+                    fill,
+                    self.stroke(node.uid, path, &mut slot, layer + 1, count),
+                ]
+            }
+            Leaf::Cloud(cloud) => [self.cloud(cloud, &mut slot, layer), None],
+        };
         for draw in draws.iter_mut().flatten() {
             draw.opaque &= !clipped && item.alpha >= 1.0;
             draw.mask_of = mask_of;
@@ -838,17 +907,73 @@ impl VectorPacker {
         })
     }
 
+    /// A point cloud's draw: its points (written when they changed) and
+    /// its instance, which says where they start.
+    fn cloud(&mut self, cloud: &PointCloud, slot: &mut Slot, layer: usize) -> Option<Draw> {
+        let alphas = cloud.colors.iter().map(|color| color[3]);
+        let (visible, opaque) = alphas.fold((false, true), |(visible, opaque), alpha| {
+            (visible || alpha > 0.0, opaque && alpha >= 1.0)
+        });
+        if !visible || cloud.size <= 0.0 {
+            return None;
+        }
+        let key = [slot.points_version, 0];
+        let page = &mut self.pages[slot.page];
+        if slot.stroke_key != Some(key) {
+            let records = cloud_records(cloud);
+            let first = page.stroke_points.place(
+                bytemuck::cast_slice(&records),
+                slot.points_first,
+                slot.points_count,
+            );
+            slot.points_first = first;
+            slot.points_count = records.len();
+            slot.stroke_key = Some(key);
+            let record = Instance {
+                kind: records::KIND_POINTS,
+                object: slot.object as u32,
+                curve: first as u32,
+                _pad: 0,
+            };
+            let instance = match slot.cloud_instance {
+                Some(instance) => instance,
+                None => page.instances.allocate(1),
+            };
+            page.instances.write(instance, bytemuck::bytes_of(&record));
+            slot.cloud_instance = Some(instance);
+        }
+        Some(Draw {
+            args: DrawIndirect {
+                vertex_count: records::POINT_VERTEX_COUNT * slot.points_count as u32,
+                instance_count: 1,
+                first_vertex: 0,
+                first_instance: slot.cloud_instance.unwrap() as u32,
+            },
+            page: slot.page,
+            opaque,
+            camera_distance: 0.0,
+            layer,
+            mask_of: NO_CLIP,
+            casts_shadow: false,
+            clip: NO_CLIP,
+        })
+    }
+
     /// The records placing `path`'s stale ranges would add (an upper
     /// bound: a range of the same size is written over in place).
-    fn records_needed(
-        &mut self,
-        uid: u64,
-        path: &Path,
-        fill: Option<&Fill>,
-        slot: &Slot,
-    ) -> Records {
+    fn records_needed(&mut self, uid: u64, leaf: Leaf, slot: &Slot) -> Records {
         let version = slot.points_version;
         let mut need = [0; 6];
+        let (path, fill) = match leaf {
+            Leaf::Path(path, fill) => (path, fill),
+            Leaf::Cloud(cloud) => {
+                if slot.stroke_key != Some([version, 0]) {
+                    need[4] = cloud.count();
+                }
+                need[1] = usize::from(slot.cloud_instance.is_none());
+                return need;
+            }
+        };
         if let Some(fill) = fill {
             if slot.fill_version != Some(version) {
                 let vertices = self
@@ -877,17 +1002,11 @@ impl VectorPacker {
 
     /// Free `slot` and start the node over on a page with room for all of
     /// its records.
-    fn move_to_page_with_room(
-        &mut self,
-        slot: Slot,
-        uid: u64,
-        path: &Path,
-        fill: Option<&Fill>,
-    ) -> Slot {
+    fn move_to_page_with_room(&mut self, slot: Slot, uid: u64, leaf: Leaf) -> Slot {
         self.free(&slot);
         let mut fresh = Slot::new(slot.page, slot.object);
         fresh.points_version = slot.points_version;
-        let mut need = self.records_needed(uid, path, fill, &fresh);
+        let mut need = self.records_needed(uid, leaf, &fresh);
         need[0] = 1;
         let page = self.page_with_room(&need);
         let object = self.pages[page].object_slot();
@@ -902,7 +1021,9 @@ impl VectorPacker {
         page.fill_vertices.garbage += slot.fill_count;
         page.stroke_points.garbage += slot.points_count;
         page.stroke_curves.garbage += slot.curves_count;
-        page.instances.garbage += slot.curves_count + usize::from(slot.fill_instance.is_some());
+        page.instances.garbage += slot.curves_count
+            + usize::from(slot.fill_instance.is_some())
+            + usize::from(slot.cloud_instance.is_some());
         page.fill_colors.garbage += slot.colors_count;
     }
 }
@@ -1049,16 +1170,42 @@ impl Culling {
 /// The box of `path` (`Points::bounds`) placed by `world`, in world
 /// space, widened by how far its stroke can reach; None without points.
 fn world_box(path: &Path, world: &DMat4) -> Option<(DVec3, DVec3)> {
-    let (low, high) = path.points.bounds()?;
+    let (low, high) = placed_box(path.points.bounds()?, world)?;
+    let widest = path.stroke.widths.iter().copied().fold(0.0, f64::max);
+    let reach = DVec3::splat(STROKE_REACH * widest);
+    Some((low - reach, high + reach))
+}
+
+/// The world box around the local box `(low, high)` placed by `world`.
+fn placed_box((low, high): (DVec3, DVec3), world: &DMat4) -> Option<(DVec3, DVec3)> {
     let (mut world_low, mut world_high) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
     for corner in corners(low, high) {
         let point = world.transform_point3(corner);
         world_low = world_low.min(point);
         world_high = world_high.max(point);
     }
-    let widest = path.stroke.widths.iter().copied().fold(0.0, f64::max);
-    let reach = DVec3::splat(STROKE_REACH * widest);
-    Some((world_low - reach, world_high + reach))
+    Some((world_low, world_high))
+}
+
+/// The mean of a point cloud's points.
+fn cloud_center(cloud: &PointCloud) -> DVec3 {
+    let sum: DVec3 = cloud
+        .positions
+        .iter()
+        .map(|p| DVec3::from(p.map(f64::from)))
+        .sum();
+    sum / cloud.count().max(1) as f64
+}
+
+/// A point cloud's point records.
+fn cloud_records(cloud: &PointCloud) -> Vec<CloudPoint> {
+    (0..cloud.count())
+        .map(|index| CloudPoint {
+            position: cloud.positions[index],
+            size: cloud.size,
+            color: cloud.color(index),
+        })
+        .collect()
 }
 
 /// The eight corners of the box from `low` to `high`.
@@ -1214,6 +1361,30 @@ mod tests {
         }
     }
 
+    /// A point cloud of `count` points, one color for all.
+    fn cloud(uid: u64, count: usize, alpha: f32) -> DrawItem {
+        let positions = (0..count).map(|i| [i as f32 * 0.01, 0.0, 0.0]).collect();
+        let node = Arc::new(RNode {
+            uid,
+            transform: Transform::IDENTITY,
+            alpha: 1.0,
+            kind: Kind::Points {
+                cloud: Arc::new(PointCloud::new(
+                    positions,
+                    vec![[1.0, 1.0, 1.0, alpha]],
+                    3.0,
+                )),
+            },
+        });
+        DrawItem {
+            node,
+            world: DMat4::IDENTITY,
+            order: 1,
+            clip: NO_CLIP,
+            alpha: 1.0,
+        }
+    }
+
     fn frame(views: &CameraViews) -> VectorFrame<'_> {
         VectorFrame {
             view: DMat4::IDENTITY,
@@ -1242,6 +1413,66 @@ mod tests {
         // The fill is opaque; a stroke is always blended (its edges fade).
         assert_eq!(draws.opaque.runs, vec![(0, 1)]);
         assert_eq!(draws.transparent.runs, vec![(0, 1)]);
+    }
+
+    #[test]
+    fn a_point_cloud_packs_into_one_draw_of_six_vertices_a_point() {
+        let all = Changes {
+            all: true,
+            places: Vec::new(),
+        };
+        let views = CameraViews::new();
+        for (alpha, opaque) in [(1.0, true), (0.5, false)] {
+            let flat = FlatScene {
+                items: vec![cloud(1, 5, alpha)],
+                ..FlatScene::default()
+            };
+            let (mut packer, mut items) = (
+                VectorPacker::new(DEFAULT_PAGE_BYTES),
+                VectorItems::default(),
+            );
+            let draws = packer.pack(&flat, &mut items, &all, &frame(&views));
+            let list = if opaque {
+                &draws.opaque
+            } else {
+                &draws.transparent
+            };
+            assert_eq!(list.runs, vec![(0, 1)]);
+            let args: &[DrawIndirect] = bytemuck::cast_slice(&list.bytes);
+            assert_eq!(args[0].vertex_count, 30);
+            assert_eq!(packer.pages[0].stroke_points.used, 5);
+        }
+    }
+
+    #[test]
+    fn a_point_cloud_with_new_points_writes_them_in_place() {
+        let flat = |count| FlatScene {
+            items: vec![cloud(1, count, 1.0)],
+            ..FlatScene::default()
+        };
+        let (mut packer, mut items, views) = (
+            VectorPacker::new(DEFAULT_PAGE_BYTES),
+            VectorItems::default(),
+            CameraViews::new(),
+        );
+        let all = Changes {
+            all: true,
+            places: Vec::new(),
+        };
+        packer.pack(&flat(5), &mut items, &all, &frame(&views));
+        packer.pages[0].stroke_points.ranges(); // as uploaded
+        let set = Changes {
+            all: false,
+            places: vec![Place::Item(0)],
+        };
+        // As many points: their range is written over.
+        packer.pack(&flat(5), &mut items, &set, &frame(&views));
+        assert_eq!(packer.pages[0].stroke_points.used, 5);
+        assert_eq!(packer.pages[0].stroke_points.ranges(), Some(vec![(0, 5)]));
+        // More points: a new range, the old one garbage.
+        packer.pack(&flat(8), &mut items, &set, &frame(&views));
+        assert_eq!(packer.pages[0].stroke_points.used, 13);
+        assert_eq!(packer.pages[0].stroke_points.garbage, 5);
     }
 
     #[test]

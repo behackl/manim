@@ -79,8 +79,24 @@ pub const FILL_VERTEX_SIZE: usize = 16;
 pub const FILL_COLOR_SIZE: usize = 16;
 pub const STROKE_POINT_SIZE: usize = 32;
 
+/// `POINT_DTYPE`: one point of a point cloud, in the stroke points' buffer
+/// (the same size as a stroke point).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct CloudPoint {
+    pub position: [f32; 3],
+    /// Its width in pixels.
+    pub size: f32,
+    pub color: [f32; 4],
+}
+
+const _: () = assert!(size_of::<CloudPoint>() == STROKE_POINT_SIZE);
+
 pub const KIND_FILL: u32 = 0;
 pub const KIND_STROKE: u32 = 1;
+/// A point cloud's draw: six vertices (two triangles) per point.
+pub const KIND_POINTS: u32 = 2;
+pub const POINT_VERTEX_COUNT: u32 = 6;
 pub const NO_NEIGHBOR: i32 = -1;
 pub const FLAG_CAMERA_FACING: u32 = 1;
 pub const FLAG_FRONT_ONLY: u32 = 2;

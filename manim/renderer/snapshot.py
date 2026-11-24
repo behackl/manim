@@ -94,6 +94,7 @@ __all__ = [
     "STROKE_WIDTH_UNIT",
     "RStroke",
     "placed_points",
+    "size_scale",
 ]
 
 
@@ -206,8 +207,9 @@ class PointLook(NamedTuple):
     #: ``"disc"`` (antialiased), ``"square"`` (whole pixels), ``"sphere"`` (lit
     #: impostor) or ``"gaussian"`` (a soft splat).
     shape: str = "disc"
-    #: ``"scene"``: sizes are diameters in scene units; ``"pixels"``: in pixels at
-    #: the frame's reference size (``RenderConfig.reference_pixel_size``), as
+    #: ``"scene"``: sizes are diameters in the cloud's own units, scaled with it by
+    #: :func:`size_scale` of the node's transform; ``"pixels"``: in pixels at the
+    #: frame's reference size (``RenderConfig.reference_pixel_size``), as
     #: ``stroke_width`` always was.
     size_units: str = "scene"
     #: The drawn diameter is kept within these, in pixels.
@@ -371,6 +373,22 @@ class RNode(NamedTuple):
     def is_fixed_in_frame(self) -> bool:
         """Whether the node is drawn as if the camera were at its default position."""
         return type(self.placement) is FixedInFrame
+
+
+def size_scale(transform: np.ndarray | None) -> float:
+    """The factor a node's :attr:`~RNode.transform` scales lengths by, for sizes
+    given in the node's own units (a point cloud's ``"scene"`` sizes): the cube root
+    of the absolute determinant of its linear part, which is the scale of a rotation
+    and a uniform scaling; for a transform that flattens, the length of its longest
+    axis. 1 for ``None``.
+    """
+    if transform is None:
+        return 1.0
+    linear = np.asarray(transform, dtype=np.float64)[:3, :3]
+    volume = abs(float(np.linalg.det(linear)))
+    if volume > 1e-12:
+        return float(volume ** (1 / 3))
+    return float(np.linalg.norm(linear, axis=0).max())
 
 
 def placed_points(points: Point3D_Array, transform: np.ndarray | None) -> Point3D_Array:

@@ -203,9 +203,11 @@ class PointCloud(_MatrixPlaced):
         ``PMobject`` draws), ``"sphere"`` (shaded as a ball) or ``"gaussian"`` (a
         soft splat).
     size_units
-        ``"scene"`` (the default): diameters in scene units, so points get smaller
-        further away and larger when the camera zooms in; ``"pixels"``: diameters
-        in pixels at the reference frame size (``stroke_width`` of ``PMobject``).
+        ``"scene"`` (the default): diameters in scene units, part of the cloud's
+        geometry: they scale with the cloud (``cloud.scale(2)`` doubles them), get
+        smaller further away and larger when the camera zooms in; ``"pixels"``:
+        diameters in pixels at the reference frame size (``stroke_width`` of
+        ``PMobject``), whatever the cloud's scale.
     min_pixels, max_pixels
         Points are drawn no smaller and no larger than these, in pixels.
     blend

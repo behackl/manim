@@ -224,8 +224,8 @@ class PointCloud(_MatrixPlaced):
 
     _local = "local_points"
     # The colours mapped from values are kept until values or mapping change.
-    _shared_on_copy = frozenset({"_placed", "_mapped"})
-    _hash_excluded_attributes = frozenset({"_placed", "_mapped"})
+    _shared_on_copy = frozenset({"_placed", "_support", "_mapped"})
+    _hash_excluded_attributes = frozenset({"_placed", "_support", "_mapped"})
     local_points: ArrayField[np.ndarray] = _PlacementField(np.float64)
     points = _PlacedPoints("local_points")
     #: ``(n, 4)`` colours, or empty: every point is :attr:`base_color`.

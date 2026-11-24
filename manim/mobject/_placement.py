@@ -29,6 +29,32 @@ _IDENTITY = _freeze(np.identity(4), np.float64)
 _FRAME = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
 
 
+def _hull_vertices(points: np.ndarray) -> np.ndarray:
+    """The vertices of the convex hull of ``points`` (``(n, 3)``), in 3D, or in the
+    plane or on the line they lie in; ``points`` themselves if no hull can be
+    made.
+    """
+    from scipy.spatial import ConvexHull, QhullError
+
+    centred = points - points.mean(axis=0)
+    # The directions the points spread in (rank 1, 2 or 3).
+    _, values, axes = np.linalg.svd(
+        centred[:: max(1, len(points) // 20000)], full_matrices=False
+    )
+    rank = int((values > 1e-9 * max(values[0], 1e-300)).sum())
+    if rank == 0:
+        return points[:1]
+    if rank == 1:
+        along = centred @ axes[0]
+        return points[[int(along.argmin()), int(along.argmax())]]
+    try:
+        hull = ConvexHull(centred @ axes[:rank].T)
+    except (QhullError, ValueError):
+        return points
+    vertices: np.ndarray = points[hull.vertices]
+    return vertices
+
+
 class _PlacedPoints(Field[Any]):
     """The ``points`` of a mobject placed by a matrix: its local points (the field
     named ``local``) placed by its ``matrix``.
@@ -127,8 +153,8 @@ class _MatrixPlaced(Mobject):
     _placed_by_matrix = True
     # The placed points are computed from the local points and the matrix: copies
     # share them, and the play cache's key leaves them out.
-    _shared_on_copy = frozenset({"_placed"})
-    _hash_excluded_attributes = frozenset({"_placed"})
+    _shared_on_copy = frozenset({"_placed", "_support"})
+    _hash_excluded_attributes = frozenset({"_placed", "_support"})
     #: The name of the field of the local points.
     _local: ClassVar[str]
     #: Where the mobject is: the 4x4 affine matrix that takes its local points to
@@ -144,8 +170,46 @@ class _MatrixPlaced(Mobject):
         # As many as local points: counting does not need them placed.
         return len(self._local_points())
 
-    def has_points(self) -> bool:
-        return len(self._local_points()) > 0
+    def _support_points(self) -> np.ndarray:
+        """Local points among which every placement's extremes lie: the vertices
+        of their convex hull (a linear function is largest and smallest at hull
+        vertices), or all of them when there are few or the hull cannot be made.
+        Computed once per point set (kept, and shared with copies).
+        """
+        local = self._local_points()
+        kept = self.__dict__.get("_support")
+        if kept is not None and kept[0] is local:
+            support: np.ndarray = kept[1]
+            return support
+        support = local
+        if len(local) > 4096:
+            support = _hull_vertices(local)
+        self.__dict__["_support"] = (local, support)
+        return support
+
+    def get_critical_point(self, direction: Any) -> np.ndarray:
+        """As :meth:`.Mobject.get_critical_point`, exactly; without submobjects or
+        an override of the boundary, from the placed hull vertices of the local
+        points only (see :meth:`_support_points`): a large cloud is not placed.
+        """
+        if (
+            self.submobjects
+            or len(self._local_points()) == 0
+            or type(self).get_points_defining_boundary
+            is not Mobject.get_points_defining_boundary
+            or type(self).get_extremum_along_dim is not Mobject.get_extremum_along_dim
+        ):
+            return super().get_critical_point(direction)
+        matrix = self.matrix
+        support = self._support_points()
+        if matrix is not _IDENTITY:
+            support = support @ matrix[:3, :3].T + matrix[:3, 3]
+        low, high = support.min(axis=0), support.max(axis=0)
+        key = np.asarray(direction, dtype=float)[: self.dim]
+        result: np.ndarray = np.where(
+            key < 0, low, np.where(key > 0, high, (low + high) / 2)
+        )
+        return result
 
     def _apply_affine(self, linear: np.ndarray | None, offset: np.ndarray) -> None:
         if linear is None and not offset.any():

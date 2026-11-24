@@ -17,7 +17,9 @@ use std::collections::HashMap;
 
 use crate::error::Result;
 use crate::gpu::buffer::GrowableBuffer;
-use crate::gpu::device::{shadow_depth_stencil, Gpu, ShadowStencil, COLOR_FORMAT, DEPTH_FORMAT};
+use crate::gpu::device::{
+    shadow_depth_stencil, Gpu, ShadowStencil, COLOR_FORMAT, DEPTH_FORMAT, VECTOR_FORMAT,
+};
 use crate::render::draw::geometry::images::ImageTexture;
 use crate::render::draw::uploads::Records;
 use crate::render::draw::{write_records, Pictures};
@@ -500,7 +502,11 @@ impl VectorGeometry {
             });
         let (depth_stencil, entry_point, targets) = match role {
             Role::Shadow(stencil) => (Some(shadow_depth_stencil(stencil)), "fs_shadow", vec![]),
-            Role::Mask => (None, "fs_mask", vec![Some(color_target(true))]),
+            Role::Mask => (
+                None,
+                "fs_mask",
+                vec![Some(color_target(COLOR_FORMAT, true))],
+            ),
             // Transparent draws also write depth, so later objects blend
             // over them. The test is "less or equal": an object's pieces
             // share one depth, so where a stroke crosses itself its covered
@@ -544,7 +550,10 @@ impl VectorGeometry {
                     Meshes::Shown => "fs_main",
                     Meshes::None => "fs_flat",
                 },
-                vec![Some(color_target(matches!(role, Role::Transparent(_))))],
+                vec![Some(color_target(
+                    VECTOR_FORMAT,
+                    matches!(role, Role::Transparent(_)),
+                ))],
             ),
         };
         gpu.device
@@ -787,15 +796,17 @@ fn point_target(transparent: bool, blend: PointBlend) -> wgpu::ColorTargetState 
         }),
     };
     wgpu::ColorTargetState {
-        format: COLOR_FORMAT,
+        format: VECTOR_FORMAT,
         blend: state,
         write_mask: wgpu::ColorWrites::ALL,
     }
 }
 
-fn color_target(blend: bool) -> wgpu::ColorTargetState {
+/// A target of `format` (the vector layer's, or the 8-bit masks'), blending
+/// "over" or replacing.
+fn color_target(format: wgpu::TextureFormat, blend: bool) -> wgpu::ColorTargetState {
     wgpu::ColorTargetState {
-        format: COLOR_FORMAT,
+        format,
         blend: blend.then_some(ALPHA_BLEND),
         write_mask: wgpu::ColorWrites::ALL,
     }

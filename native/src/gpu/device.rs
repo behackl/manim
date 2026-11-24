@@ -9,6 +9,11 @@ use crate::error::{Error, Result};
 use crate::gpu::shaders;
 
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// The vector layer: premultiplied colors of shapes and point clouds. Half
+/// floats, so the many faint splats of additive point clouds add up
+/// instead of rounding away at 8 bits, and sums brighter than 1 keep their
+/// hue until the composite.
+pub const VECTOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Shadow maps: depth, and a stencil for the masks of clipped casters.
 pub const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32FloatStencil8;
@@ -81,7 +86,7 @@ pub fn shadow_depth_stencil(stencil: ShadowStencil) -> wgpu::DepthStencilState {
 
 /// The formats rendered into with several samples per pixel (see
 /// render/draw/targets.rs): a sample count must suit all of them.
-const MULTISAMPLED_FORMATS: [wgpu::TextureFormat; 8] = [
+const MULTISAMPLED_FORMATS: [wgpu::TextureFormat; 9] = [
     GBUFFER_FORMATS[0],
     GBUFFER_FORMATS[1],
     GBUFFER_FORMATS[2],
@@ -89,6 +94,7 @@ const MULTISAMPLED_FORMATS: [wgpu::TextureFormat; 8] = [
     DEPTH_FORMAT,
     HDR_FORMAT,
     COLOR_FORMAT,
+    VECTOR_FORMAT,
     EDGE_FORMAT,
 ];
 

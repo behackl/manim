@@ -20,7 +20,7 @@ import moderngl
 import numpy as np
 
 from manim.renderer.opengl.shader import Shader
-from manim.renderer.snapshot import RNode, RPointCloud
+from manim.renderer.snapshot import RNode, RPointCloud, size_scale
 
 if TYPE_CHECKING:
     from manim.renderer.opengl._drawing import DrawTarget
@@ -186,6 +186,7 @@ class PointClouds:
         _set(program, "pixel_shape", (float(width), float(height)))
         _set(program, "pixels_per_unit", height / frame_height)
         _set(program, "size_in_pixels", float(in_pixels))
+        _set(program, "model_scale", size_scale(node.transform))
         _set(program, "min_pixels", look.min_pixels)
         _set(program, "max_pixels", look.max_pixels)
         _set(

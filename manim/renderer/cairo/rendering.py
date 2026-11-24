@@ -34,6 +34,7 @@ from manim.renderer.snapshot import (
     RPoints,
     RStroke,
     placed_points,
+    size_scale,
 )
 from manim.utils._path_points import (
     points_equal_2d,
@@ -366,7 +367,7 @@ class _CairoDrawingContext:
                 if cloud.sizes is None
                 else np.asarray(cloud.sizes)[shown]
             )
-            diameters = sizes * per_unit
+            diameters = sizes * size_scale(node.transform) * per_unit
         diameters = np.clip(diameters, look.min_pixels, look.max_pixels)
         colors = (
             np.broadcast_to(np.asarray(cloud.color), (len(points), 4))

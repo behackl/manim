@@ -438,6 +438,56 @@ fn point_vertex(object: Object, first_point: u32, vertex_index: u32) -> VertexOu
     return out;
 }
 
+// The lean point pipeline: unclipped point clouds, which need none of the
+// general pipeline's per-fragment work. The square faces the camera, so its
+// depth is the same at every corner and the layer bias is a constant: set in
+// the vertex shader, which keeps the depth test early (no frag_depth). The
+// color is the point's, premultiplied, the same at every corner.
+
+struct PointOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) @interpolate(flat) color: vec4<f32>,
+};
+
+@vertex
+fn vs_points(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+) -> PointOutput {
+    let instance = instances[instance_index];
+    let object = objects[instance.object];
+    let point = stroke_points[instance.curve + vertex_index / 6u];
+    var out: PointOutput;
+    out.color = premultiplied(faded(point.color, object));
+    let center = project((object.model * vec4<f32>(point.position, 1.0)).xyz);
+    if center.w <= 0.0 || out.color.a <= 0.0 {
+        out.clip_position = CULLED;
+        return out;
+    }
+    let size = frame.viewport.xy;
+    let pixel = (center.xy / center.w * 0.5 + 0.5) * size;
+    let half = 0.5 * point.width;
+    let corner = round(pixel - half) + half + POINT_CORNERS[vertex_index % 6u] * half;
+    let depth = layered_depth(center.z / center.w, object.layer, 0.0);
+    out.clip_position = vec4<f32>(corner / size * 2.0 - 1.0, depth, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_points(in: PointOutput) -> @location(0) vec4<f32> {
+    return in.color;
+}
+
+// Over meshes: each sample is tested against the meshes' depth, as fs_main
+// does for shapes.
+@fragment
+fn fs_points_over_meshes(in: PointOutput, @builtin(sample_index) sample: u32) -> @location(0) vec4<f32> {
+    if hidden_by_meshes(in.clip_position, sample, 0.0) {
+        discard;
+    }
+    return in.color;
+}
+
 // ---------------------------------------------------------------------------
 // Stroke: one instance per cubic curve, expanded into a flat ribbon. Widths
 // are in world units and ignore the object's scale, like Manim's stroke

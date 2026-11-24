@@ -239,3 +239,34 @@ def test_point_clouds_in_groups_move_with_the_group():
     reference.points = np.array(_cloud().points)
     reference.rotate(0.5, about_point=UP)
     np.testing.assert_allclose(cloud.points, reference.points, atol=1e-12)
+
+
+def test_fading_a_cloud_makes_its_points_transparent():
+    from manim import FadeIn
+
+    cloud = _cloud()
+    cloud.rgbas = [[1, 0.4, 0.7, 0.8]]
+    faded = cloud.copy().fade(0.75)
+    np.testing.assert_allclose(faded.rgbas[:, 3], 0.2)
+    np.testing.assert_allclose(faded.rgbas[:, :3], cloud.rgbas[:, :3])
+    animation = FadeIn(cloud)
+    animation.begin()
+    animation.interpolate(0.0)
+    assert cloud.rgbas[0, 3] == pytest.approx(0)
+    animation.interpolate(0.5)
+    assert 0 < cloud.rgbas[0, 3] < 0.8
+    animation.interpolate(1.0)
+    assert cloud.rgbas[0, 3] == pytest.approx(0.8)
+
+
+def test_animations_that_keep_the_colours_keep_the_colour_array():
+    # A new array every frame would be a new version: renderers would take the
+    # cloud's points anew while it only moves.
+    cloud = _cloud()
+    animation = Transform(cloud, cloud.copy().shift(RIGHT))
+    animation.begin()
+    animation.interpolate(0.3)
+    versions = field_version(cloud, "rgbas")
+    for alpha in (0.5, 0.8):
+        animation.interpolate(alpha)
+        assert field_version(cloud, "rgbas") == versions

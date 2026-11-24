@@ -214,6 +214,13 @@ class PMobject(_MatrixPlaced):
             mob.fade_to(color, alpha, family)
         return self
 
+    def fade(self, darkness: float = 0.5, family: bool = True) -> Self:
+        """Make the points more transparent: ``darkness`` 1 hides them."""
+        rgbas = np.array(self.rgbas)
+        rgbas[:, 3] *= 1 - darkness
+        self.rgbas = rgbas
+        return super().fade(darkness, family)
+
     def get_all_rgbas(self) -> npt.NDArray:
         return self.get_merged_array("rgbas")
 
@@ -268,7 +275,14 @@ class PMobject(_MatrixPlaced):
     def interpolate_color(
         self, mobject1: Mobject, mobject2: Mobject, alpha: float
     ) -> Self:
-        self.rgbas = interpolate(mobject1.rgbas, mobject2.rgbas, alpha)
+        start, end = mobject1.rgbas, mobject2.rgbas
+        # Equal colours stay the array they are: a new one would be a new version
+        # every frame, and renderers would take the cloud anew.
+        self.rgbas = (
+            start
+            if start is end or (start.shape == end.shape and np.array_equal(start, end))
+            else interpolate(start, end, alpha)
+        )
         self.set_stroke_width(
             interpolate(
                 mobject1.get_stroke_width(),

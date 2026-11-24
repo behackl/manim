@@ -270,3 +270,35 @@ def test_animations_that_keep_the_colors_keep_the_color_array():
     for alpha in (0.5, 0.8):
         animation.interpolate(alpha)
         assert field_version(cloud, "rgbas") == versions
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        np.random.default_rng(1).normal(size=(9000, 3)),
+        np.c_[np.random.default_rng(2).normal(size=(9000, 2)), np.zeros(9000)],
+        np.c_[np.random.default_rng(3).normal(size=9000), np.zeros((9000, 2))],
+    ],
+    ids=["3d", "flat", "line"],
+)
+def test_critical_points_of_large_clouds_are_exact_without_placing_points(points):
+    from manim import OUT, UL, PointCloud
+
+    cloud = PointCloud(points)
+    for move in (
+        lambda m: m.rotate(0.3, [1, 2, 3]),
+        lambda m: m.stretch(2, 0),
+        lambda m: m.apply_matrix([[1, 0.5, 0], [0, 1, 0.2], [0, 0, 1]]),
+        lambda m: m.shift(UP),
+    ):
+        move(cloud)
+        placed = np.array(cloud.points)
+        low, high = placed.min(axis=0), placed.max(axis=0)
+        for direction in (UL, RIGHT + DOWN, OUT, np.zeros(3)):
+            d = np.asarray(direction, dtype=float)
+            expected = np.where(d < 0, low, np.where(d > 0, high, (low + high) / 2))
+            np.testing.assert_allclose(
+                cloud.get_critical_point(direction), expected, atol=1e-12
+            )
+    # The support is kept (and shared with copies): one hull per point set.
+    assert cloud.copy().__dict__["_support"][1] is cloud.__dict__["_support"][1]

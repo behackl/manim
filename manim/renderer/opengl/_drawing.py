@@ -597,11 +597,14 @@ class SnapshotDrawing:
         vertices = np.empty(len(cloud.points), dtype=_POINT_DTYPE)
         vertices["point"] = cloud.points
         rgbas = np.asarray(cloud.rgbas)
-        vertices["color"] = (
-            rgbas
-            if len(rgbas) == len(cloud.points)
-            else np.resize(rgbas, (len(cloud.points), 4))
-        )
+        if len(rgbas) == len(cloud.points):
+            vertices["color"] = rgbas
+        elif len(rgbas) == 1:
+            # One colour for every point: broadcast (np.resize copies it per point
+            # through Python-level tiling, the slowest part of drawing a large cloud).
+            vertices["color"] = rgbas[0]
+        else:
+            vertices["color"] = np.resize(rgbas, (len(cloud.points), 4))
         if node.transform is None:
             linear, offset = _IDENTITY3, np.zeros(3)
         else:

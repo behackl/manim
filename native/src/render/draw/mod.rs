@@ -13,6 +13,7 @@ pub mod uploads;
 use crate::error::Result;
 use crate::gpu::buffer::GrowableBuffer;
 use crate::gpu::device::Gpu;
+use crate::gpu::fullscreen::Fullscreen;
 use crate::render::draw::geometry::meshes::{MeshData, MeshGeometry};
 use crate::render::draw::geometry::vectors::{VectorData, VectorGeometry};
 use crate::render::draw::passes::lighting::LightingPass;
@@ -66,6 +67,8 @@ pub struct Drawer {
     meshes: MeshGeometry,
     lighting_pass: LightingPass,
     shadow_pass: ShadowPass,
+    /// Puts the shapes drawn after resolved points over the vector layer.
+    fullscreen: Fullscreen,
     targets: Option<RenderTargets>,
     /// Increases whenever the targets are made again (bind groups refer to them).
     targets_generation: u64,
@@ -89,6 +92,7 @@ impl Drawer {
             meshes: MeshGeometry::new(gpu)?,
             lighting_pass: LightingPass::new(gpu),
             shadow_pass: ShadowPass::new(gpu),
+            fullscreen: Fullscreen::new(&gpu.device),
             targets: None,
             targets_generation: 0,
             empty_3d: None,
@@ -214,7 +218,15 @@ impl Drawer {
                 .draw(gpu, encoder, targets, has_meshes, translucent)?;
         }
         self.empty_3d = if has_meshes { None } else { Some(generation) };
-        vector::draw(gpu, encoder, targets, &mut self.vectors, has_meshes);
+        vector::draw(
+            gpu,
+            encoder,
+            targets,
+            &mut self.vectors,
+            &mut self.fullscreen,
+            has_meshes,
+            generation,
+        )?;
         if translucent {
             translucent::draw(gpu, encoder, targets, &mut self.meshes, &self.lighting_pass);
         }

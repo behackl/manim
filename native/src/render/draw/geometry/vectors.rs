@@ -62,6 +62,17 @@ enum Role {
         blend: PointBlend,
         depth: bool,
     },
+    /// Translucent point clouds that write no depth, drawn without MSAA
+    /// onto the resolved vector layer (`fs_points_resolved`): each point
+    /// covers the share of the `samples` depth samples where neither the
+    /// shapes drawn before it (`shapes`) nor the meshes (`meshes`) are in
+    /// front.
+    Resolved {
+        blend: PointBlend,
+        samples: u32,
+        shapes: bool,
+        meshes: bool,
+    },
     /// Clip mask pass: blending, no depth buffer.
     Mask,
     /// Shadow map pass: depth only, seen from a light.
@@ -97,6 +108,43 @@ struct ShadowFrame<'a> {
     offset: u64,
     mask_layers: &'a wgpu::TextureView,
     mesh_depth: &'a wgpu::TextureView,
+}
+
+/// A stretch of the transparent list: runs drawn with MSAA, or runs of
+/// point clouds drawn onto the resolved layer (`Role::Resolved`).
+#[derive(Clone)]
+struct Segment {
+    resolved: bool,
+    runs: Vec<Run>,
+}
+
+/// The transparent list cut into segments; with `multisampled` targets,
+/// translucent point clouds that write no depth are resolved segments.
+fn segments(runs: Vec<Run>, multisampled: bool) -> Vec<Segment> {
+    let mut segments: Vec<Segment> = Vec::new();
+    for run in runs {
+        let resolved =
+            multisampled && matches!(run.pipeline, VectorPipeline::Points { depth: false, .. });
+        match segments.last_mut() {
+            Some(last) if last.resolved == resolved => last.runs.push(run),
+            _ => segments.push(Segment {
+                resolved,
+                runs: vec![run],
+            }),
+        }
+    }
+    segments
+}
+
+/// One step of the vector pass, in order (passes/vector.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorStep {
+    /// Into the multisampled layer: with `first`, the opaque list (and the
+    /// targets cleared), then transparent `segment`.
+    Multisampled { first: bool, segment: Option<usize> },
+    /// Transparent `segment` onto the resolved layer; `shapes`: whether
+    /// anything was drawn with MSAA before it.
+    Resolved { segment: usize, shapes: bool },
 }
 
 /// One page's buffers and the bind groups that bind them.
@@ -142,8 +190,12 @@ pub struct VectorGeometry {
     /// The render targets the bind groups were made with.
     targets_generation: u64,
     opaque: Vec<Run>,
-    transparent: Vec<Run>,
+    transparent: Vec<Segment>,
     masks: Vec<Vec<Run>>,
+    /// What `Role::Resolved` reads besides group 0: the shapes' depth.
+    resolved_layout: wgpu::BindGroupLayout,
+    /// Its bind group, for the targets of that generation.
+    resolved_group: Option<(u64, wgpu::BindGroup)>,
     /// The runs of each (light scope, clip scope)'s casters.
     shadows: HashMap<(i32, i32), Vec<Run>>,
     /// The pictures of the frame's camera views the bind groups were made
@@ -176,6 +228,22 @@ impl VectorGeometry {
             opaque: Vec::new(),
             transparent: Vec::new(),
             masks: Vec::new(),
+            resolved_layout: gpu.device.create_bind_group_layout(
+                &wgpu::BindGroupLayoutDescriptor {
+                    label: Some("resolved points"),
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: true,
+                        },
+                        count: None,
+                    }],
+                },
+            ),
+            resolved_group: None,
             shadows: HashMap::new(),
             pictures: None,
             pictures_sampler: gpu.device.create_sampler(&wgpu::SamplerDescriptor {
@@ -260,7 +328,7 @@ impl VectorGeometry {
             runs
         });
         self.opaque = ranges.next().unwrap();
-        self.transparent = ranges.next().unwrap();
+        self.transparent = segments(ranges.next().unwrap(), multisampled);
         self.shadows = HashMap::new();
         for (scope, _, clips) in data.shadows {
             // The scope's page runs split by clip scope: they never cross one.
@@ -304,30 +372,104 @@ impl VectorGeometry {
         self.draw(gpu, pass, Role::Mask, sample_count, &runs, None);
     }
 
-    /// Draw all opaque, then all transparent shapes into the frame, over
-    /// the meshes' depth if the frame `has_meshes`.
-    pub fn draw_color(
+    /// The steps of the vector pass, in order: the opaque list and the
+    /// transparent segments drawn with MSAA, the resolved segments between
+    /// them (one multisampled step when there are none).
+    pub fn color_steps(&self) -> Vec<ColorStep> {
+        let drawn = |runs: &[Run]| runs.iter().any(|run| run.count > 0);
+        let mut steps = vec![ColorStep::Multisampled {
+            first: true,
+            segment: None,
+        }];
+        let mut shapes = drawn(&self.opaque);
+        for (index, segment) in self.transparent.iter().enumerate() {
+            if segment.resolved {
+                steps.push(ColorStep::Resolved {
+                    segment: index,
+                    shapes,
+                });
+                continue;
+            }
+            shapes |= drawn(&segment.runs);
+            match steps.last_mut() {
+                Some(ColorStep::Multisampled { segment: last, .. }) if last.is_none() => {
+                    *last = Some(index);
+                }
+                _ => steps.push(ColorStep::Multisampled {
+                    first: false,
+                    segment: Some(index),
+                }),
+            }
+        }
+        steps
+    }
+
+    /// Draw a multisampled step (`color_steps`) into the frame, over the
+    /// meshes' depth if the frame `has_meshes`.
+    pub fn draw_multisampled(
         &mut self,
         gpu: &Gpu,
         pass: &mut wgpu::RenderPass,
         sample_count: u32,
         has_meshes: bool,
+        (first, segment): (bool, Option<usize>),
     ) {
-        let (opaque, transparent) = (self.opaque.clone(), self.transparent.clone());
         let meshes = if has_meshes {
             Meshes::Shown
         } else {
             Meshes::None
         };
-        self.draw(gpu, pass, Role::Opaque(meshes), sample_count, &opaque, None);
-        self.draw(
-            gpu,
-            pass,
-            Role::Transparent(meshes),
-            sample_count,
-            &transparent,
-            None,
-        );
+        if first {
+            let opaque = self.opaque.clone();
+            self.draw(gpu, pass, Role::Opaque(meshes), sample_count, &opaque, None);
+        }
+        if let Some(segment) = segment {
+            let runs = self.transparent[segment].runs.clone();
+            let role = Role::Transparent(meshes);
+            self.draw(gpu, pass, role, sample_count, &runs, None);
+        }
+    }
+
+    /// Draw a resolved step (`color_steps`) onto the resolved vector layer:
+    /// its points are tested against `shape_depth` (the shapes' depth, of
+    /// the targets of `targets_generation`, with `samples` samples) when
+    /// shapes were drawn before them, and against the meshes' when the
+    /// frame `has_meshes`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_resolved(
+        &mut self,
+        gpu: &Gpu,
+        pass: &mut wgpu::RenderPass,
+        samples: u32,
+        has_meshes: bool,
+        (segment, shapes): (usize, bool),
+        shape_depth: &wgpu::TextureView,
+        targets_generation: u64,
+    ) {
+        let stale = self
+            .resolved_group
+            .as_ref()
+            .is_none_or(|(generation, _)| *generation != targets_generation);
+        if stale {
+            let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("resolved points"),
+                layout: &self.resolved_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(shape_depth),
+                }],
+            });
+            self.resolved_group = Some((targets_generation, group));
+        }
+        pass.set_bind_group(1, &self.resolved_group.as_ref().unwrap().1, &[]);
+        let runs = self.transparent[segment].runs.clone();
+        let role = Role::Resolved {
+            blend: PointBlend::Over, // each run's own (`draw`)
+            samples,
+            shapes,
+            meshes: has_meshes,
+        };
+        self.draw(gpu, pass, role, 1, &runs, None);
     }
 
     /// The clip scopes of light scope `scope`'s shadow casters.
@@ -461,6 +603,20 @@ impl VectorGeometry {
                         depth,
                     }
                 }
+                (
+                    VectorPipeline::Points { blend, .. },
+                    Role::Resolved {
+                        samples,
+                        shapes,
+                        meshes,
+                        ..
+                    },
+                ) => Role::Resolved {
+                    blend,
+                    samples,
+                    shapes,
+                    meshes,
+                },
                 _ => role,
             };
             if pipeline != Some(run_role) {
@@ -493,19 +649,43 @@ impl VectorGeometry {
 
     fn create_pipeline(&self, gpu: &Gpu, role: Role, sample_count: u32) -> wgpu::RenderPipeline {
         let shader = self.shader.as_ref().unwrap();
+        let groups = [
+            Some(self.layout.as_ref().unwrap()),
+            Some(&self.resolved_layout),
+        ];
+        let resolved = matches!(role, Role::Resolved { .. });
         let layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
-                bind_group_layouts: &[Some(self.layout.as_ref().unwrap())],
+                bind_group_layouts: &groups[..if resolved { 2 } else { 1 }],
                 immediate_size: 0,
             });
+        // The resolved points' tests (vector.wgsl's overrides).
+        let constants: Vec<(&str, f64)> = match role {
+            Role::Resolved {
+                samples,
+                shapes,
+                meshes,
+                ..
+            } => vec![
+                ("RESOLVED_SAMPLES", samples as f64),
+                ("TEST_SHAPES", shapes as u8 as f64),
+                ("TEST_MESHES", meshes as u8 as f64),
+            ],
+            _ => Vec::new(),
+        };
         let (depth_stencil, entry_point, targets) = match role {
             Role::Shadow(stencil) => (Some(shadow_depth_stencil(stencil)), "fs_shadow", vec![]),
             Role::Mask => (
                 None,
                 "fs_mask",
                 vec![Some(color_target(COLOR_FORMAT, true))],
+            ),
+            Role::Resolved { blend, .. } => (
+                None,
+                "fs_points_resolved",
+                vec![Some(point_target(true, blend))],
             ),
             // Transparent draws also write depth, so later objects blend
             // over them. The test is "less or equal": an object's pieces
@@ -563,7 +743,7 @@ impl VectorGeometry {
                 vertex: wgpu::VertexState {
                     module: shader,
                     entry_point: Some(match role {
-                        Role::Points { .. } => "vs_points",
+                        Role::Points { .. } | Role::Resolved { .. } => "vs_points",
                         _ => "vs_main",
                     }),
                     compilation_options: Default::default(),
@@ -583,7 +763,10 @@ impl VectorGeometry {
                 fragment: Some(wgpu::FragmentState {
                     module: shader,
                     entry_point: Some(entry_point),
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    },
                     targets: &targets,
                 }),
                 multiview_mask: None,
@@ -826,4 +1009,48 @@ pub fn shadow_runs<'a>(
         }
     }
     runs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(pipeline: VectorPipeline) -> Run {
+        Run {
+            first: 0,
+            count: 1,
+            page: 0,
+            pipeline,
+        }
+    }
+
+    #[test]
+    fn translucent_points_without_depth_are_cut_out_with_msaa_only() {
+        let splats = VectorPipeline::Points {
+            blend: PointBlend::Add,
+            depth: false,
+        };
+        let spheres = VectorPipeline::Points {
+            blend: PointBlend::Over,
+            depth: true,
+        };
+        let list = vec![
+            run(VectorPipeline::Shapes),
+            run(splats),
+            run(splats),
+            run(spheres),
+            run(VectorPipeline::Shapes),
+            run(splats),
+        ];
+        let cut: Vec<(bool, usize)> = segments(list.clone(), true)
+            .iter()
+            .map(|segment| (segment.resolved, segment.runs.len()))
+            .collect();
+        assert_eq!(cut, vec![(false, 1), (true, 2), (false, 2), (true, 1)]);
+        let whole: Vec<(bool, usize)> = segments(list, false)
+            .iter()
+            .map(|segment| (segment.resolved, segment.runs.len()))
+            .collect();
+        assert_eq!(whole, vec![(false, 6)]);
+    }
 }

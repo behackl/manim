@@ -44,6 +44,10 @@ const SHADERS: &[(&str, &str)] = &[
     ("surface.wgsl", include_str!("../../shaders/surface.wgsl")),
     ("vector.wgsl", include_str!("../../shaders/vector.wgsl")),
     (
+        "vector_over.wgsl",
+        include_str!("../../shaders/vector_over.wgsl"),
+    ),
+    (
         "view_distance.wgsl",
         include_str!("../../shaders/view_distance.wgsl"),
     ),

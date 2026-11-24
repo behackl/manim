@@ -621,6 +621,52 @@ fn fs_points_over_meshes(in: PointOutput, @builtin(sample_index) sample: u32) ->
     return point_fragment(in);
 }
 
+// Translucent clouds that write no depth are drawn without MSAA, onto the
+// resolved vector layer (passes/vector.rs): their splats are smooth already,
+// and blending them into every sample of a multisampled target costs most of
+// a dense cloud's frame. In place of the depth test, a point counts the
+// samples where nothing drawn before it (meshes, shapes) is in front, and
+// covers that share of the pixel, so its edges against shapes and meshes
+// stay as smooth as with MSAA.
+
+/// Samples per pixel of the depth buffers tested.
+override RESOLVED_SAMPLES: i32 = 4;
+/// Whether to test the vector layer's depth (something was drawn before).
+override TEST_SHAPES: bool = false;
+/// Whether to test the meshes' depth.
+override TEST_MESHES: bool = false;
+
+@group(1) @binding(0) var shape_depth: texture_depth_multisampled_2d;
+
+/// The share of the pixel's samples where the point is in front.
+fn resolved_coverage(position: vec4<f32>) -> f32 {
+    let pixel = vec2<i32>(floor(position.xy));
+    var shown = 0;
+    for (var index = 0; index < RESOLVED_SAMPLES; index++) {
+        var hidden = false;
+        if TEST_MESHES {
+            hidden = position.z > textureLoad(mesh_depth, pixel, index) + 1e-7;
+        }
+        if TEST_SHAPES {
+            hidden = hidden || position.z > textureLoad(shape_depth, pixel, index);
+        }
+        shown += select(1, 0, hidden);
+    }
+    return f32(shown) / f32(RESOLVED_SAMPLES);
+}
+
+@fragment
+fn fs_points_resolved(in: PointOutput) -> @location(0) vec4<f32> {
+    var coverage = 1.0;
+    if TEST_SHAPES || TEST_MESHES {
+        coverage = resolved_coverage(in.clip_position);
+        if coverage <= 0.0 {
+            discard;
+        }
+    }
+    return point_fragment(in) * coverage;
+}
+
 // ---------------------------------------------------------------------------
 // Stroke: one instance per cubic curve, expanded into a flat ribbon. Widths
 // are in world units and ignore the object's scale, like Manim's stroke

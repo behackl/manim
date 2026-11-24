@@ -14,12 +14,14 @@ from manim import (
     RED,
     RIGHT,
     UP,
+    YELLOW,
     Camera,
     Circle,
     ColorField,
     Dot,
     ImageMobject,
     ImageMobjectFromCamera,
+    ManimColor,
     MultiCamera,
     PointLight,
     Scene,
@@ -457,6 +459,83 @@ def test_meshes_hide_the_point_clouds_behind_them():
     red = (pixels[..., 0] > 150) & (pixels[..., 1] < 80)
     assert not red[H // 2 - 20 : H // 2 + 20, W // 2 - 20 : W // 2 + 20].any()
     assert red[H // 2 - 60 : H // 2 + 60, W // 2 + 45 : W // 2 + 60].any()
+
+
+def _splats(z=0.0, alpha=0.5):
+    # Translucent: drawn onto the resolved layer, without MSAA.
+    from manim import PointCloud
+
+    points = np.c_[np.random.default_rng(3).uniform(-3, 3, (4000, 2)), np.full(4000, z)]
+    return PointCloud(
+        points, color=np.array([[1.0, 0.0, 0.0, alpha]] * 4000), size=0.15
+    )
+
+
+def _red(pixels):
+    return (pixels[..., 0] > 100) & (pixels[..., 1] < 60) & (pixels[..., 2] < 60)
+
+
+def test_meshes_hide_the_translucent_point_clouds_behind_them():
+    sphere = Sphere(radius=1.5).shift(OUT)
+    pixels = _pixels(
+        WgpuRenderer, [sphere, _splats(-1)], lights=[PointLight([0, 0, 10])]
+    )
+    assert not _red(pixels)[H // 2 - 20 : H // 2 + 20, W // 2 - 20 : W // 2 + 20].any()
+    assert _red(pixels)[H // 2 - 60 : H // 2 + 60, W // 2 + 45 : W // 2 + 60].any()
+
+
+def test_opaque_shapes_hide_the_translucent_point_clouds_behind_them():
+    # The square is in front (in 3D), though drawn first.
+    square = Square(2, color=BLUE, fill_opacity=1).shift(OUT)
+    camera = ThreeDCamera()
+    pixels = _pixels(WgpuRenderer, [square, _splats(-1)], camera)
+    centre = pixels[H // 2 - 10 : H // 2 + 10, W // 2 - 10 : W // 2 + 10]
+    assert not _red(centre).any()
+    assert (centre[..., 2] > 200).all()
+    assert _red(pixels).mean() > 0.1  # around it
+
+
+def test_translucent_point_clouds_behind_a_shape_keep_its_edges_smooth():
+    # One translucent red square point over the whole frame, behind a blue
+    # square drawn before it: on the square's antialiased edge, a point covers
+    # only the samples the square leaves free, so the edge keeps its blue.
+    from manim import PointCloud
+
+    square = Square(3, color=ManimColor("#0000FF"), fill_opacity=1, stroke_width=0)
+    square.rotate(0.3).shift(OUT)
+    backdrop = PointCloud(
+        np.array([[0.0, 0.0, -1.0]]),
+        color=np.array([[1.0, 0.0, 0.0, 0.5]]),
+        size=40.0,
+        shape="square",
+        max_pixels=10_000,
+    )
+    camera = ThreeDCamera()
+    alone = _pixels(WgpuRenderer, [square], camera)[..., 2]
+    covered = _pixels(WgpuRenderer, [square, backdrop], camera)
+    assert covered[5, 5, 0] > 100  # the point is everywhere
+    edge = (alone > 0.4 * 255) & (alone < 0.9 * 255)
+    assert edge.sum() > 50
+    # Blue kept: 1 - (1 - f) / 2 of it where the square covers a share f of a
+    # pixel; at least 0.75 here, and half where the point covered it all.
+    assert np.median(covered[..., 2][edge] / alone[edge]) > 0.75
+
+
+@pytest.mark.parametrize("alpha", [1.0, 0.6])
+def test_shapes_drawn_after_translucent_point_clouds_cover_them(alpha):
+    from manim.renderer.opengl.renderer import OpenGLRenderer
+
+    back = Square(4, color=YELLOW, fill_opacity=0.5).shift(2 * LEFT)
+    front = Square(4, color=BLUE, fill_opacity=alpha).shift(2 * RIGHT)
+    scene = [back, _splats(), front]
+    wgpu, opengl = _pixels(WgpuRenderer, scene), _pixels(OpenGLRenderer, scene)
+    assert _differing(wgpu, opengl, by=12) < 0.01
+    covered = wgpu[H // 2 - 20 : H // 2 + 20, W * 9 // 16 : W * 11 // 16]
+    if alpha == 1.0:
+        assert not _red(covered).any()
+    else:
+        # Red points through the translucent blue: more red than the blue alone.
+        assert covered[..., 0].max() > 60
 
 
 def test_a_point_cloud_that_grows_is_drawn_whole():

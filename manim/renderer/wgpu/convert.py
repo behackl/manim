@@ -42,6 +42,7 @@ from manim.renderer._paint import lit_color
 from manim.renderer._view import eye
 from manim.renderer.protocol import CapabilityError
 from manim.renderer.snapshot import (
+    FacingCamera,
     RCameraView,
     RColorField,
     RImage,
@@ -63,6 +64,8 @@ __all__ = ["CapabilityError", "Converter", "NativeOptions", "native_config"]
 
 ROOT_UID = 1 << 62
 """The uid of the group that holds a frame's nodes."""
+OVERLAY_UID = ROOT_UID + 1
+"""The uid of the group that holds a frame's nodes fixed in the frame."""
 BACKGROUND_STROKE_UID = 1 << 61
 """Added to a mobject's uid for the shape of its background stroke."""
 FACE_OUTLINES_UID = 1 << 60
@@ -201,6 +204,28 @@ def native_camera(state: CameraState) -> _NativeCamera:
     )
 
 
+def _frame_camera(config: RenderConfig) -> CameraState:
+    """The camera mobjects fixed in the frame are seen by: flat, centred at the
+    origin, as wide as the scene's default frame (as large as the frame under a
+    3D camera), as the OpenGL renderer draws them.
+    """
+    camera = config.camera
+    if camera.focal_distance is not None:
+        width, height = float(camera.frame_width), float(camera.frame_height)
+    else:
+        width = float(camera.default_frame_width)
+        height = width * config.pixel_height / config.pixel_width
+    return dataclasses.replace(
+        camera,
+        center=np.zeros(3),
+        rotation=np.identity(3),
+        frame_width=width,
+        frame_height=height,
+        focal_distance=None,
+        zoom=1.0,
+    )
+
+
 def native_config(
     config: RenderConfig,
     options: NativeOptions,
@@ -267,6 +292,8 @@ class Converter:
         #: a moving mesh gets new points (and normals) every frame. Temporary,
         #: see :class:`.NormalAccumulator`.
         self._accumulators: dict[int, NormalAccumulator] = {}
+        #: The last frame's mobjects fixed in the frame (see :meth:`root`).
+        self.overlay: tuple[Any, Any] | None = None
 
     def root(
         self, nodes: Sequence[RNode], config: RenderConfig
@@ -287,14 +314,26 @@ class Converter:
                 uid: kept for uid, kept in self._accumulators.items() if uid in shown
             }
         children: list[Any] = []
+        fixed: list[Any] = []
         view_shapes: dict[int, tuple[int, float, float]] = {}
         for node in nodes:
             made, size = self._of(node)
-            children += made
+            (fixed if node.fixed_in_frame else children).extend(made)
             if size is not None:
                 camera_id = node.payload.camera_id  # type: ignore[union-attr]
                 view_shapes[node.uid] = (camera_id, *size)
         children += [_light(index, light) for index, light in enumerate(config.lights)]
+        #: Mobjects fixed in the frame: their tree and the camera that sees them,
+        #: drawn over the frame (see :meth:`.WgpuRenderer.render`); ``None``
+        #: without any.
+        self.overlay = (
+            (
+                native.RGroup(uid=OVERLAY_UID, children=fixed),
+                native_camera(_frame_camera(config)),
+            )
+            if fixed
+            else None
+        )
         return native.RGroup(uid=ROOT_UID, children=children), view_shapes
 
     def _of(self, node: RNode) -> tuple[list[Any], tuple[float, float] | None]:
@@ -319,10 +358,9 @@ class Converter:
         """A point cloud as a native one, made from its local points once and
         placed by the node's transform: a moving cloud sends only its transform.
         """
-        if node.placement is not None:
+        if isinstance(node.placement, FacingCamera):
             raise CapabilityError(
-                "The wgpu renderer cannot draw mobjects fixed in frame or in "
-                "orientation."
+                "The wgpu renderer cannot draw mobjects with a fixed orientation."
             )
         payload = node.payload
         assert isinstance(payload, RPoints)
@@ -355,10 +393,9 @@ class Converter:
         sizes) is sent when it changes; a new look, opacity, shown range or
         placement makes a node sharing the data sent before.
         """
-        if node.placement is not None:
+        if isinstance(node.placement, FacingCamera):
             raise CapabilityError(
-                "The wgpu renderer cannot draw mobjects fixed in frame or in "
-                "orientation."
+                "The wgpu renderer cannot draw mobjects with a fixed orientation."
             )
         cloud = node.payload
         assert isinstance(cloud, RPointCloud)
@@ -465,9 +502,9 @@ def _nodes(
     lit: np.ndarray | None = None,
     accumulators: dict[int, NormalAccumulator] | None = None,
 ) -> tuple[list[Any], tuple[float, float] | None]:
-    if node.placement is not None:
+    if isinstance(node.placement, FacingCamera):
         raise CapabilityError(
-            "The wgpu renderer cannot draw mobjects fixed in frame or in orientation."
+            "The wgpu renderer cannot draw mobjects with a fixed orientation."
         )
     payload = node.payload
     if isinstance(payload, RPath):

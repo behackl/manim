@@ -78,7 +78,9 @@ class WgpuRenderer:
             self._state = RendererState.OPEN
         root, view_shapes = self._converter.root(nodes, config)
         pixels = self._native.render(
-            root, native_config(config, self.options, view_shapes)
+            root,
+            native_config(config, self.options, view_shapes),
+            self._converter.overlay,
         )
         return _NativeFrame(np.asarray(pixels))
 

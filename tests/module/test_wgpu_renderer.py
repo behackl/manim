@@ -182,13 +182,13 @@ def test_unchanged_snapshots_give_the_same_native_objects(monkeypatch):
     "mobject",
     [
         ImageMobject(np.full((4, 4, 4), 255, dtype=np.uint8)),
-        Dot().fix_in_frame(),
+        Dot().fix_orientation(),
         Square().set_fill(
             ColorField(np.ones((2, 2, 4)), [[-1, 1, 0], [1, 1, 0], [-1, -1, 0]]),
             opacity=1,
         ),
     ],
-    ids=["image", "fixed in frame", "colour field"],
+    ids=["image", "fixed orientation", "colour field"],
 )
 def test_what_the_native_renderer_cannot_draw_raises(mobject):
     with pytest.raises(CapabilityError), WgpuRenderer() as renderer:
@@ -484,10 +484,32 @@ def test_point_sizes_follow_the_frame_size():
         np.testing.assert_array_equal(large, fresh.pixels().astype(int))
 
 
-def test_point_clouds_fixed_in_frame_raise():
-    cloud = _cloud([[0.0, 0, 0]], [[1, 1, 1, 1]]).fix_in_frame()
-    with pytest.raises(CapabilityError), WgpuRenderer() as renderer:
-        renderer.render(*_frame([cloud]))
+@pytest.mark.parametrize("three_d", [False, True], ids=["flat", "3D camera"])
+def test_mobjects_fixed_in_frame_are_drawn_as_on_opengl(three_d):
+    # A caption fixed in the frame over a scene whose camera moved (flat: a
+    # MovingCamera zoomed and shifted; 3D: a turned ThreeDCamera): drawn where
+    # the OpenGL renderer draws it, over what is behind it.
+    from manim import MovingCamera, PointCloud, Text
+    from manim.renderer.opengl.renderer import OpenGLRenderer
+
+    if three_d:
+        camera = ThreeDCamera()
+        camera.set_phi(60 * np.pi / 180)
+        camera.set_theta(-30 * np.pi / 180)
+    else:
+        camera = MovingCamera()
+        camera.frame.scale(0.5).shift(RIGHT)
+    scene = [
+        Square(3, color=RED, fill_opacity=1),
+        Text("caption", font_size=48).to_corner(UP + LEFT).fix_in_frame(),
+        _cloud([[3.0, -2, 0]], [[1, 1, 1, 1]], width=8).fix_in_frame(),
+        PointCloud(np.array([[-3.0, -2, 0]]), size=0.4).fix_in_frame(),
+    ]
+    wgpu = _pixels(WgpuRenderer, scene, camera)
+    opengl = _pixels(OpenGLRenderer, scene, camera)
+    caption = (slice(0, H // 4), slice(0, W // 3))
+    assert (wgpu[caption][..., :3] > 200).all(-1).sum() > 30
+    assert (np.abs(wgpu - opengl)[..., :3].max(-1) > 64).mean() < 0.01
 
 
 def test_point_clouds_follow_the_camera():

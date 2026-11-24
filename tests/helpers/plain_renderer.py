@@ -27,7 +27,7 @@ from manim.renderer.protocol import (
     RendererFactory,
     RendererState,
 )
-from manim.renderer.snapshot import RNode
+from manim.renderer.snapshot import RNode, placed_points
 
 __all__ = ["Plain", "PlainRenderer"]
 
@@ -65,7 +65,8 @@ class PlainRenderer(Renderer):
             points = node.payload.points
             if points.ndim != 2 or len(points) == 0:
                 continue
-            # the bounding box of the node's points, in pixels
+            # A mesh is placed by the node's transform.
+            points = placed_points(points, node.transform)
             xy = (points[:, :2] - np.asarray(camera.center)[:2]) * scale
             low = np.floor(xy.min(axis=0) + [width / 2, height / 2]).astype(int)
             high = np.ceil(xy.max(axis=0) + [width / 2, height / 2]).astype(int)

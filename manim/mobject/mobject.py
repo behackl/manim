@@ -3645,7 +3645,7 @@ class Mobject:
 
         self.align_data(mobject, skip_point_alignment=True)
         for sm1, sm2 in zip(self.get_family(), mobject.get_family(), strict=True):
-            sm1.points = np.array(sm2.points)
+            sm1._take_points(sm2)
             sm1.interpolate_color(sm1, sm2, 1)
         return self
 
@@ -3667,8 +3667,14 @@ class Mobject:
                     self.wait(0.5)
         """
         for sm1, sm2 in zip(self.get_family(), mobject.get_family(), strict=False):
-            sm1.points = np.array(sm2.points)
+            sm1._take_points(sm2)
         return self
+
+    def _take_points(self, mobject: Mobject) -> None:
+        """Take the points of ``mobject`` (see :meth:`become`). Mobjects placed by
+        a matrix take its placement too.
+        """
+        self.points = np.array(mobject.points)
 
     def _throw_error_if_no_points(self) -> None:
         if self.has_no_points():

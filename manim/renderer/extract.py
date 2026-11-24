@@ -18,7 +18,7 @@ import numpy as np
 from manim.appearance.material import UnlitMaterial
 from manim.appearance.paint import Paint
 from manim.mobject.mobject import Mobject
-from manim.mobject.three_d.mesh import MeshMobject
+from manim.mobject.three_d.mesh import _IDENTITY, MeshMobject
 from manim.mobject.types.image_mobject import (
     AbstractImageMobject,
     ImageMobjectFromCamera,
@@ -218,12 +218,21 @@ def snapshot(mobject: Mobject) -> RNode | None:
         return None
     versions: dict[str, int] = mobject.__dict__.get("_field_versions", {})
     placement = placement_of(mobject)
+    transform = None
+    if isinstance(payload, RMesh):
+        # Only meshes are placed by a matrix; the identity is no transform.
+        matrix = mobject.matrix
+        # The identity, also when moves composed to it: no transform.
+        transform = (
+            None if matrix is _IDENTITY or np.array_equal(matrix, _IDENTITY) else matrix
+        )
     return RNode(
         uid=mobject.uid,
         key=_key(mobject, payload, versions, placement),
         versions=_slot_versions(versions, slots),
         payload=payload,
         placement=placement,
+        transform=transform,
     )
 
 
@@ -279,7 +288,7 @@ def _payload(mobject: Mobject) -> tuple[Payload | None, dict[str, tuple[str, ...
         return _path(mobject), _PATH_SLOTS
     if isinstance(mobject, MeshMobject):
         return RMesh(
-            mobject.points,
+            mobject.vertices,
             mobject.triangles,
             mobject.rgbas,
             mobject.uvs,
@@ -314,7 +323,8 @@ def _payload(mobject: Mobject) -> tuple[Payload | None, dict[str, tuple[str, ...
 
 
 _MESH_SLOTS: dict[str, tuple[str, ...]] = {
-    "geometry": ("points", "triangles", "faces"),
+    "geometry": ("vertices", "triangles", "faces"),
+    "transform": ("matrix",),
     "rgbas": ("rgbas",),
     "uvs": ("uvs",),
     "texture": ("texture",),

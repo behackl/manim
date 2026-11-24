@@ -36,7 +36,14 @@ from manim.utils.color import (
 )
 from manim.utils.images import get_full_raster_image_path
 from manim.utils.iterables import stretch_array_to_length
-from manim.utils.versioned_fields import ArrayField, Field
+from manim.utils.paths import _is_affine_path, straight_path
+from manim.utils.versioned_fields import (
+    ArrayField,
+    Field,
+    _freeze,
+    _next_version,
+    _Owner,
+)
 
 if TYPE_CHECKING:
     from typing import Self
@@ -55,6 +62,92 @@ if TYPE_CHECKING:
         UV_Array,
         UVLike_Array,
     )
+
+
+_IDENTITY = _freeze(np.identity(4), np.float64)
+#: The origin and the unit points: an affine map is known by where they go.
+_FRAME = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+
+
+class _PlacedPoints(Field[Any]):
+    """The ``points`` of a mesh: its :attr:`~MeshMobject.vertices` placed by its
+    :attr:`~MeshMobject.matrix`.
+
+    Reading gives the placed points, a read-only array kept until the vertices or
+    the matrix change (and shared with copies). Assigning sets the vertices and
+    resets the matrix, so code that writes points (``apply_function``, generic
+    interpolation, updaters) works as for any mobject. The field version of
+    ``points`` changes with that of either.
+    """
+
+    def __get__(self, obj: Any, owner: type | None = None) -> Any:
+        if obj is None:
+            return self
+        attributes = obj.__dict__
+        vertices, matrix = attributes["vertices"], attributes["matrix"]
+        if matrix is _IDENTITY:
+            return vertices
+        kept = attributes.get("_placed")
+        if kept is not None and kept[0] is vertices and kept[1] is matrix:
+            return kept[2]
+        placed = _Owner(vertices.shape, dtype=np.float64)
+        np.dot(vertices, matrix[:3, :3].T, out=placed)
+        placed += matrix[:3, 3]
+        placed.flags.writeable = False
+        placed = placed.view(np.ndarray)
+        attributes["_placed"] = (vertices, matrix, placed)
+        return placed
+
+    def __set__(self, obj: Any, value: Any) -> None:
+        obj.vertices = value
+        obj.matrix = _IDENTITY
+
+
+class _PlacementField(ArrayField[np.ndarray]):
+    """``vertices`` and ``matrix`` of a mesh: assigning one also gives ``points``
+    a new version, so readers of ``field_version(mesh, "points")`` see moves.
+    """
+
+    def __set__(self, obj: object, value: Any) -> None:
+        attributes = obj.__dict__
+        before = attributes.get("_field_versions", {}).get(self.name)
+        super().__set__(obj, value)
+        versions = attributes["_field_versions"]
+        if versions.get(self.name) != before:
+            versions["points"] = _next_version()
+
+
+class _Matrix(_PlacementField):
+    """``matrix``: a 4x4 affine matrix (last row ``0, 0, 0, 1``), finite.
+
+    Assigned values are checked; moves (:meth:`MeshMobject._apply_affine`) store
+    their result without the check, as it is affine by construction.
+    """
+
+    def __set__(self, obj: object, value: Any) -> None:
+        if value is not _IDENTITY:
+            matrix = np.asarray(value, dtype=np.float64)
+            if (
+                matrix.shape != (4, 4)
+                or not np.all(np.isfinite(matrix))
+                or not np.array_equal(matrix[3], [0.0, 0.0, 0.0, 1.0])
+            ):
+                raise ValueError(
+                    "A mesh's matrix is a finite 4x4 affine matrix with the last row "
+                    f"(0, 0, 0, 1); got {value!r}."
+                )
+            if np.array_equal(matrix, _IDENTITY):
+                value = _IDENTITY
+        super().__set__(obj, value)
+
+    def store(self, obj: object, matrix: np.ndarray) -> None:
+        """Store an affine ``matrix`` that was made from one without checking it,
+        as :class:`_PlacementField` does; the identity as the shared identity.
+        """
+        _PlacementField.__set__(self, obj, matrix)
+
+
+_MATRIX = _Matrix(np.float64)
 
 
 class MeshMobject(Mobject):
@@ -84,7 +177,20 @@ class MeshMobject(Mobject):
 
     # Meshes have the styling methods of VMobjects that groups call, so they can be
     # in a VGroup (spheres as the vertices of a graph, for example).
-    _can_be_in_vgroup = True
+    _vmobject_like = True
+    _placed_by_matrix = True
+    # The placed points are computed from vertices and matrix: copies share them,
+    # and the play cache's key leaves them out.
+    _shared_on_copy = frozenset({"_placed"})
+    _hash_excluded_attributes = frozenset({"_placed"})
+    #: The points where the mesh was made, before :attr:`matrix` places them.
+    vertices: ArrayField[np.ndarray] = _PlacementField(np.float64)
+    #: Where the mesh is: the 4x4 affine matrix that takes :attr:`vertices` to
+    #: :attr:`points`. Shifting, rotating, scaling, stretching and applying a matrix
+    #: change only this.
+    matrix: ArrayField[np.ndarray] = _MATRIX
+    #: The vertices placed by the matrix (see :class:`_PlacedPoints`).
+    points = _PlacedPoints()
     #: Vertex indices, three per triangle (int32, as renderers upload them).
     triangles: ArrayField[TriangleIndices_Array] = ArrayField(np.int32)
     #: Polygons, as vertex indices in order around each, that the mesh is made of
@@ -116,6 +222,8 @@ class MeshMobject(Mobject):
         stroke_opacity: float = 1.0,
         **kwargs: Any,
     ) -> None:
+        self.vertices = np.zeros((0, 3))
+        self.matrix = _IDENTITY
         self.triangles = np.zeros((0, 3)) if triangles is None else triangles
         self.faces = np.zeros((0, 3))
         self.stroke_rgbas = [color_to_rgba(stroke_color, stroke_opacity)]
@@ -296,6 +404,69 @@ class MeshMobject(Mobject):
         return self.set_vertex_colors(
             _colorscale(values, colorscale, min_value, max_value, self.rgbas[0, 3])
         )
+
+    # Placement
+
+    def get_num_points(self) -> int:
+        # As many as vertices: counting does not need them placed.
+        return len(self.vertices)
+
+    def has_points(self) -> bool:
+        return len(self.vertices) > 0
+
+    def _apply_affine(self, linear: np.ndarray | None, offset: np.ndarray) -> None:
+        if linear is None and not offset.any():
+            return
+        matrix = np.array(self.matrix)
+        if linear is not None:
+            matrix[:3] = linear @ matrix[:3]
+        matrix[:3, 3] += offset
+        _MATRIX.store(self, matrix)
+
+    def _take_points(self, mobject: Mobject) -> None:
+        if isinstance(mobject, MeshMobject):
+            self.vertices = mobject.vertices
+            self.matrix = mobject.matrix
+        else:
+            super()._take_points(mobject)
+
+    def interpolate(
+        self,
+        mobject1: Mobject,
+        mobject2: Mobject,
+        alpha: float,
+        path_func: Any = straight_path(),
+    ) -> Self:
+        """As :meth:`.Mobject.interpolate`. Between two placements of the same
+        vertices along a path that moves every point by one affine map, only the
+        matrix is interpolated: by where the path takes the origin and the unit
+        points.
+        """
+        if (
+            isinstance(mobject1, MeshMobject)
+            and isinstance(mobject2, MeshMobject)
+            and mobject1.vertices is mobject2.vertices
+            and _is_affine_path(path_func)
+        ):
+            self.vertices = mobject1.vertices
+            start, end = mobject1.matrix, mobject2.matrix
+            if alpha == 1 or start is end:
+                self.matrix = end
+            elif alpha == 0:
+                self.matrix = start
+            else:
+                frame = path_func(
+                    _FRAME @ start[:3, :3].T + start[:3, 3],
+                    _FRAME @ end[:3, :3].T + end[:3, 3],
+                    alpha,
+                )
+                matrix = np.identity(4)
+                matrix[:3, 3] = frame[0]
+                matrix[:3, :3] = (frame[1:] - frame[0]).T
+                self.matrix = matrix
+            self.interpolate_color(mobject1, mobject2, alpha)
+            return self
+        return super().interpolate(mobject1, mobject2, alpha, path_func)
 
     # Animation
 

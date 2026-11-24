@@ -10,7 +10,8 @@ __all__ = [
 ]
 
 
-from typing import TYPE_CHECKING
+import weakref
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -28,6 +29,27 @@ if TYPE_CHECKING:
 
 
 STRAIGHT_PATH_THRESHOLD = 0.01
+
+#: Path functions that move every point by one affine map of where the points start
+#: and end: given start and end points that are two affine maps of the same points,
+#: the path's points at any progress are an affine map of them too. Mobjects placed
+#: by a matrix (meshes) then interpolate their placement only.
+_AFFINE_PATHS: weakref.WeakSet[Any] = weakref.WeakSet()
+
+
+def _affine(path: PathFuncType) -> PathFuncType:
+    """Mark ``path`` as moving every point by one affine map (see
+    :data:`_AFFINE_PATHS`) and return it.
+    """
+    _AFFINE_PATHS.add(path)
+    return path
+
+
+def _is_affine_path(path: Any) -> bool:
+    """Whether ``path`` moves every point by one affine map (see
+    :data:`_AFFINE_PATHS`): the straight path and the marked ones.
+    """
+    return path is interpolate or path in _AFFINE_PATHS
 
 
 def straight_path() -> PathFuncType:
@@ -152,6 +174,10 @@ def path_along_circles(
             rot_matrix.T,
         )
 
+    # One center for all points: the path is one affine map. Centers per point
+    # move each point by its own map.
+    if np.asarray(circles_centers).size == 3:
+        return _affine(path)
     return path
 
 
@@ -219,7 +245,7 @@ def path_along_arc(arc_angle: float, axis: Vector3DLike = OUT) -> PathFuncType:
         rot_matrix = rotation_matrix(alpha * arc_angle, unit_axis)
         return centers + np.dot(start_points - centers, rot_matrix.T)
 
-    return path
+    return _affine(path)
 
 
 def clockwise_path() -> PathFuncType:
@@ -374,4 +400,4 @@ def spiral_path(angle: float, axis: Vector3DLike = OUT) -> PathFuncType:
         rot_matrix = rotation_matrix((alpha - 1) * angle, unit_axis)
         return start_points + alpha * np.dot(end_points - start_points, rot_matrix.T)
 
-    return path
+    return _affine(path)

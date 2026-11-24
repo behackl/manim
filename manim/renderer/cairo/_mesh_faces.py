@@ -22,6 +22,7 @@ from manim.renderer.snapshot import (
     RPath,
     RSolidColor,
     RStroke,
+    placed_points,
 )
 
 if TYPE_CHECKING:
@@ -56,7 +57,12 @@ def mesh_faces(
     faces = faces_of(mesh)
     if len(faces) == 0 or len(mesh.points) == 0:
         return []
-    corners = np.asarray(mesh.points)[faces]
+    local = np.asarray(mesh.points)[faces]
+    corners = (
+        local
+        if node.transform is None
+        else placed_points(local.reshape(-1, 3), node.transform).reshape(local.shape)
+    )
     # The corners' mean: the middle of a face for its lighting and depth. (The
     # middle of its bounding box can be the same point for several faces: for a
     # tetrahedron around the origin, it is the origin for all four.)
@@ -66,7 +72,7 @@ def mesh_faces(
     if lighting is not None:
         colors[:, :3] = shade(
             colors[:, :3],
-            face_normals(corners),
+            _placed_normals(face_normals(local), node.transform),
             centers,
             lighting[1],
             lighting[0],
@@ -127,3 +133,25 @@ def mesh_faces(
             )
         )
     return nodes
+
+
+def _placed_normals(normals: np.ndarray, transform: np.ndarray | None) -> np.ndarray:
+    """Face normals of the local corners, placed by ``transform``.
+
+    Normals are computed from the local corners and then turned, rather than
+    computed from placed corners: a face without area (at a sphere's pole) keeps a
+    zero normal, where its placed corners are a rounding error apart and would get
+    one. Normals turn with the cofactor matrix of the linear part (the transpose of
+    its inverse times its determinant), which keeps them perpendicular to the faces
+    under any affine map and keeps zero normals zero.
+    """
+    if transform is None:
+        return normals
+    linear = np.asarray(transform, dtype=float)[:3, :3]
+    cofactors = np.empty((3, 3))
+    for i in range(3):
+        for j in range(3):
+            minor = np.delete(np.delete(linear, i, axis=0), j, axis=1)
+            cofactors[i, j] = (-1) ** (i + j) * np.linalg.det(minor)
+    placed: np.ndarray = normals @ cofactors.T
+    return placed

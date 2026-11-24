@@ -34,6 +34,13 @@ For reuse:
 
 A renderer may also ignore both and draw everything every frame.
 
+A mesh is placed by :attr:`RNode.transform`: its payload's points are where the mesh
+was made, and the transform takes them to the scene. Moving a mesh changes only the
+transform (and the ``"transform"`` slot), so a renderer can keep what it made from the
+points. A renderer must honour it: :func:`placed_points` gives the placed points, for
+renderers that place points themselves. Other payloads have no transform; their
+points are where they are drawn.
+
 Payload arrays are the mobjects' field values: read-only, and shared, not copied
 (see :mod:`manim.utils.versioned_fields`). The module imports no mobject module; snapshots
 are made by :mod:`manim.renderer.extract`.
@@ -44,10 +51,10 @@ from __future__ import annotations
 from collections.abc import Hashable, Mapping
 from typing import TYPE_CHECKING, NamedTuple, TypeAlias
 
+import numpy as np
 from manim.constants import STROKE_WIDTH_UNIT
 
 if TYPE_CHECKING:
-    import numpy as np
     import numpy.typing as npt
     from PIL.Image import Resampling
 
@@ -83,6 +90,7 @@ __all__ = [
     "RSolidColor",
     "STROKE_WIDTH_UNIT",
     "RStroke",
+    "placed_points",
 ]
 
 
@@ -219,7 +227,9 @@ class RMesh(NamedTuple):
 
     Slots: ``"geometry"`` (``points``, ``triangles``, ``faces``), ``"rgbas"``,
     ``"uvs"``, ``"texture"``, ``"material"``, ``"depth_test"``, ``"stroke"``
-    (``stroke_rgbas``, ``stroke_width``).
+    (``stroke_rgbas``, ``stroke_width``), and the node's ``"transform"``.
+
+    ``points`` are where the mesh was made: :attr:`RNode.transform` places them.
     """
 
     points: Point3D_Array
@@ -284,7 +294,25 @@ class RNode(NamedTuple):
     #: How the node is placed in the view. See the module documentation.
     placement: Placement
 
+    #: Where a mesh is: a 4x4 affine matrix (last row ``0, 0, 0, 1``) that takes
+    #: the payload's points to the scene, applied before fixing in frame or
+    #: orientation; ``None`` for the identity and for every other payload. Its
+    #: version is the ``"transform"`` slot.
+    transform: np.ndarray | None = None
+
     @property
     def is_fixed_in_frame(self) -> bool:
         """Whether the node is drawn as if the camera were at its default position."""
         return type(self.placement) is FixedInFrame
+
+
+def placed_points(points: Point3D_Array, transform: np.ndarray | None) -> Point3D_Array:
+    """``points`` placed by a node's :attr:`~RNode.transform`: ``points`` themselves
+    for ``None``, else a new array.
+    """
+    if transform is None:
+        return points
+    matrix = np.asarray(transform, dtype=np.float64)
+    placed: Point3D_Array = np.asarray(points, dtype=np.float64) @ matrix[:3, :3].T
+    placed += matrix[:3, 3]
+    return placed

@@ -221,6 +221,12 @@ drawn as meshes on OpenGL and as sorted faces on Cairo:
 - A surface can only be transformed into a mesh with the same triangles: a surface
   of the same resolution and the same kind (smooth, or with a checkerboard). A
   surface and a path cannot be transformed into each other.
+- A mesh keeps the points it was made with (:attr:`.MeshMobject.vertices`) and a
+  4x4 matrix that places them (:attr:`.MeshMobject.matrix`). Shifting, rotating,
+  scaling, stretching and applying a matrix change only the matrix. ``points`` is
+  still where the mesh is: reading it gives the placed points, and assigning it
+  sets the vertices and resets the matrix, so code that reads or writes points
+  works as before.
 
 The faces of solids are meshes
 ------------------------------

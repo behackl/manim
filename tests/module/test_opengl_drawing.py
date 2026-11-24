@@ -188,9 +188,11 @@ def test_normals_of_a_moving_mesh_reuse_its_accumulator(monkeypatch):
         torus.rotate(0.3, UP)
     assert len(made) == 1
     node = extract.snapshot(torus)
+    # The normals of the placed points (the snapshot's points are where the torus
+    # was made).
     np.testing.assert_allclose(
         cache.get(node, node.payload),
-        _mesh.vertex_normals(node.payload.points, node.payload.triangles),
+        _mesh.vertex_normals(torus.points, node.payload.triangles),
         atol=1e-12,
     )
     assert normals.shape == node.payload.points.shape

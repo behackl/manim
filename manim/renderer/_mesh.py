@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "NormalAccumulator",
+    "cofactors",
     "face_colors",
     "face_normals",
     "face_outlines",
@@ -157,9 +158,10 @@ class NormalAccumulator:
         apart = np.abs(points[vertices] - points[representatives]).max()
         return bool(apart <= _mesh_size(points) * _WELD_TOLERANCE)
 
-    def normals(self, points: Point3D_Array) -> Vector3D_Array:
+    def normals(self, points: Point3D_Array, up: bool = True) -> Vector3D_Array:
         """Unit normals at the vertices of ``points`` (with the triangles it was
-        made for), as :func:`vertex_normals` gives them.
+        made for), as :func:`vertex_normals` gives them; with ``up`` false,
+        vertices without a direction get a zero normal instead of ``(0, 0, 1)``.
         """
         points = np.asarray(points, dtype=float)
         a, b, c = (points[corner] for corner in self._corners)
@@ -168,7 +170,7 @@ class NormalAccumulator:
         faces[:, 0] = u[:, 1] * v[:, 2] - u[:, 2] * v[:, 1]
         faces[:, 1] = u[:, 2] * v[:, 0] - u[:, 0] * v[:, 2]
         faces[:, 2] = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
-        return _unit_or_up(np.asarray(self._matrix @ faces))
+        return _unit_or_up(np.asarray(self._matrix @ faces), up)
 
 
 def vertex_normals(
@@ -186,13 +188,32 @@ def vertex_normals(
     return NormalAccumulator(points, triangles).normals(points)
 
 
-def _unit_or_up(normals: Vector3D_Array) -> Vector3D_Array:
-    """``normals`` scaled to length one; ``(0, 0, 1)`` where they have no direction."""
+def _unit_or_up(normals: np.ndarray, up: bool = True) -> np.ndarray:
+    """``normals`` scaled to length one; ``(0, 0, 1)`` (with ``up``, else zero)
+    where they have no direction.
+    """
     lengths = np.linalg.norm(normals, axis=1)
     flat = lengths < _MIN_NORMAL_LENGTH
-    normals[flat] = OUT
+    normals[flat] = OUT if up else (0, 0, 0)
     lengths[flat] = 1
     return normals / lengths[:, None]
+
+
+def cofactors(linear: np.ndarray) -> np.ndarray:
+    """The cofactor matrix of a 3x3 matrix (its inverse's transpose times its
+    determinant): it turns the normals of faces mapped by ``linear``, keeping them
+    perpendicular to the faces, with their orientation, also where ``linear``
+    mirrors or flattens.
+    """
+    # Written out: np.cross costs more than the arithmetic for one 3x3 matrix.
+    (a, b, c), (d, e, f), (g, h, i) = np.asarray(linear, dtype=float).tolist()
+    return np.array(
+        [
+            [e * i - f * h, f * g - d * i, d * h - e * g],
+            [c * h - b * i, a * i - c * g, b * g - a * h],
+            [b * f - c * e, c * d - a * f, a * e - b * d],
+        ]
+    )
 
 
 def _mesh_size(points: Point3D_Array) -> float:

@@ -203,6 +203,27 @@ def test_normals_of_a_moving_mesh_reuse_its_accumulator(monkeypatch):
     assert len(made) == 2
 
 
+def test_local_normals_of_a_deforming_mesh_reuse_its_accumulator(monkeypatch):
+    from manim import Sphere
+    from manim.renderer import _mesh, extract
+    from manim.renderer.opengl import _drawing as drawing
+
+    made = []
+    original = _mesh.NormalAccumulator
+    monkeypatch.setattr(
+        drawing, "NormalAccumulator", lambda *args: made.append(1) or original(*args)
+    )
+    cache = drawing._NormalCache()
+    sphere = Sphere(resolution=(8, 6))
+    for step in range(3):
+        node = extract.snapshot(sphere)
+        cache.local(node, node.payload)
+        cache.next_frame()
+        # New points of the same triangles every frame, as an updater writes them.
+        sphere.points = sphere.points * (1 + 0.1 * step)
+    assert len(made) == 1
+
+
 def test_the_path_passes_share_their_buffers_through_a_module_of_their_own():
     # Review of #5174: the fill pass imported private helpers of the stroke module
     # inside a function (an import cycle). Both import _path_buffers at the top.

@@ -14,7 +14,13 @@ import numpy as np
 from manim.appearance.material import UnlitMaterial
 from manim.constants import CapStyleType, LineJointType
 from manim.renderer._lighting import lighting_for, shade
-from manim.renderer._mesh import face_colors, face_normals, face_outlines, faces_of
+from manim.renderer._mesh import (
+    cofactors,
+    face_colors,
+    face_normals,
+    face_outlines,
+    faces_of,
+)
 from manim.renderer.snapshot import (
     STROKE_WIDTH_UNIT,
     RMesh,
@@ -147,11 +153,5 @@ def _placed_normals(normals: np.ndarray, transform: np.ndarray | None) -> np.nda
     """
     if transform is None:
         return normals
-    linear = np.asarray(transform, dtype=float)[:3, :3]
-    cofactors = np.empty((3, 3))
-    for i in range(3):
-        for j in range(3):
-            minor = np.delete(np.delete(linear, i, axis=0), j, axis=1)
-            cofactors[i, j] = (-1) ** (i + j) * np.linalg.det(minor)
-    placed: np.ndarray = normals @ cofactors.T
+    placed: np.ndarray = normals @ cofactors(np.asarray(transform)[:3, :3]).T
     return placed

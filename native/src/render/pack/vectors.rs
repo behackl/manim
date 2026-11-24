@@ -85,7 +85,7 @@ use crate::render::pack::store::Changes;
 use crate::render::packet::records::{
     self, CloudPoint, DrawIndirect, Instance, Object, StrokeCurve,
 };
-use crate::render::packet::{DrawList, VectorDraws};
+use crate::render::packet::{DrawList, RunKey, VectorDraws, VectorPipeline};
 use crate::robjects::{Fill, Kind, Path, PointCloud, Points, Texture};
 
 /// What a vector leaf draws: a path (with a fill for shapes) or a point
@@ -231,6 +231,27 @@ pub struct Draw {
     pub mask_of: i32,
     pub casts_shadow: bool,
     pub clip: i32,
+    /// A point cloud's draw (the lean point pipeline may draw it).
+    pub points: bool,
+}
+
+impl Draw {
+    /// Its run key in the frame's color lists: unclipped point clouds go
+    /// to the lean point pipeline (clipped ones need the mask lookup of the
+    /// general one).
+    fn color_key(&self) -> RunKey {
+        let pipeline = if self.points && self.clip == NO_CLIP {
+            VectorPipeline::Points
+        } else {
+            VectorPipeline::Shapes
+        };
+        (self.page, pipeline)
+    }
+
+    /// Its run key where only the general pipeline draws (masks, shadows).
+    fn general_key(&self) -> RunKey {
+        (self.page, VectorPipeline::Shapes)
+    }
 }
 
 /// One set of the record arenas, drawn with one bind group (see "Pages").
@@ -830,6 +851,7 @@ impl VectorPacker {
             mask_of: NO_CLIP,
             casts_shadow: false,
             clip: NO_CLIP,
+            points: false,
         })
     }
 
@@ -904,6 +926,7 @@ impl VectorPacker {
             mask_of: NO_CLIP,
             casts_shadow: false,
             clip: NO_CLIP,
+            points: false,
         })
     }
 
@@ -956,6 +979,7 @@ impl VectorPacker {
             mask_of: NO_CLIP,
             casts_shadow: false,
             clip: NO_CLIP,
+            points: true,
         })
     }
 
@@ -1041,39 +1065,41 @@ fn offset_curves(curves: &mut [u8], first_point: usize) {
     }
 }
 
-/// The draw lists: opaque draws (grouped by page: their order does not
-/// matter), transparent ones back to front, mask draws per scope in
-/// painter's order, shadow casters per scope (grouped by page within each
-/// clip scope).
+/// The draw lists: opaque draws (grouped by page and pipeline: their order
+/// does not matter), transparent ones back to front, mask draws per scope
+/// in painter's order, shadow casters per scope (grouped by page within
+/// each clip scope).
 fn batch(scene: &FlatScene, draws: Vec<Draw>) -> VectorDraws {
     // One pass sorts every draw into its lists; opaque ones straight into
-    // their page's run (in the frame's order within it).
-    let pages = draws.iter().map(|d| d.page + 1).max().unwrap_or(0);
-    let mut opaque_pages: Vec<Vec<u8>> = vec![Vec::new(); pages];
+    // their page and pipeline's run (in the frame's order within it).
+    let mut opaque_runs: HashMap<RunKey, Vec<u8>> = HashMap::new();
     let mut transparent: Vec<&Draw> = Vec::new();
     let mut masks: Vec<Vec<&Draw>> = vec![Vec::new(); scene.clips.len()];
-    let mut casters: Vec<((DrawIndirect, usize), i32)> = Vec::new();
+    let mut casters: Vec<((DrawIndirect, RunKey), i32)> = Vec::new();
     for draw in &draws {
         if draw.mask_of != NO_CLIP {
             masks[draw.mask_of as usize].push(draw);
             continue;
         }
         if draw.casts_shadow {
-            casters.push(((draw.args, draw.page), draw.clip));
+            casters.push(((draw.args, draw.general_key()), draw.clip));
         }
         match draw.opaque {
-            true => opaque_pages[draw.page].extend_from_slice(bytemuck::bytes_of(&draw.args)),
+            true => opaque_runs
+                .entry(draw.color_key())
+                .or_default()
+                .extend_from_slice(bytemuck::bytes_of(&draw.args)),
             false => transparent.push(draw),
         }
     }
+    let mut opaque_runs: Vec<(RunKey, Vec<u8>)> = opaque_runs.into_iter().collect();
+    opaque_runs.sort_by_key(|(key, _)| *key);
     let mut opaque = DrawList::default();
-    for (page, bytes) in opaque_pages.into_iter().enumerate() {
-        if !bytes.is_empty() {
-            opaque
-                .runs
-                .push((page, (bytes.len() / size_of::<DrawIndirect>()) as u32));
-            opaque.bytes.extend(bytes);
-        }
+    for (key, bytes) in opaque_runs {
+        opaque
+            .runs
+            .push((key, (bytes.len() / size_of::<DrawIndirect>()) as u32));
+        opaque.bytes.extend(bytes);
     }
     // Farthest first; coplanar shapes in painter's order (distances
     // rounded to 6 decimals, so equal depths keep their tree order).
@@ -1082,10 +1108,10 @@ fn batch(scene: &FlatScene, draws: Vec<Draw>) -> VectorDraws {
         .into_iter()
         .map(|mut mask| {
             mask.sort_by_key(|d| d.layer);
-            DrawList::new(mask.iter().map(|d| (d.args, d.page)))
+            DrawList::new(mask.iter().map(|d| (d.args, d.general_key())))
         })
         .collect();
-    casters.sort_by_key(|((_, page), _)| *page); // shadow_lists sorts by clip scope stably after
+    casters.sort_by_key(|((_, key), _)| *key); // shadow_lists sorts by clip scope stably after
     let shadows = shadow_lists(scene, &casters)
         .into_iter()
         .map(|(scope, draws, runs)| {
@@ -1102,7 +1128,7 @@ fn batch(scene: &FlatScene, draws: Vec<Draw>) -> VectorDraws {
         .collect();
     VectorDraws {
         opaque,
-        transparent: DrawList::new(transparent.iter().map(|d| (d.args, d.page))),
+        transparent: DrawList::new(transparent.iter().map(|d| (d.args, d.color_key()))),
         masks,
         shadows,
         images: Vec::new(),
@@ -1411,8 +1437,11 @@ mod tests {
         };
         let draws = packer.pack(&flat, &mut items, &all, &frame(&views));
         // The fill is opaque; a stroke is always blended (its edges fade).
-        assert_eq!(draws.opaque.runs, vec![(0, 1)]);
-        assert_eq!(draws.transparent.runs, vec![(0, 1)]);
+        assert_eq!(draws.opaque.runs, vec![((0, VectorPipeline::Shapes), 1)]);
+        assert_eq!(
+            draws.transparent.runs,
+            vec![((0, VectorPipeline::Shapes), 1)]
+        );
     }
 
     #[test]
@@ -1437,10 +1466,46 @@ mod tests {
             } else {
                 &draws.transparent
             };
-            assert_eq!(list.runs, vec![(0, 1)]);
+            assert_eq!(list.runs, vec![((0, VectorPipeline::Points), 1)]);
             let args: &[DrawIndirect] = bytemuck::cast_slice(&list.bytes);
             assert_eq!(args[0].vertex_count, 30);
             assert_eq!(packer.pages[0].stroke_points.used, 5);
+        }
+    }
+
+    #[test]
+    fn clipped_point_clouds_are_drawn_by_the_general_pipeline() {
+        // The lean point pipeline has no mask lookup.
+        let all = Changes {
+            all: true,
+            places: Vec::new(),
+        };
+        let views = CameraViews::new();
+        for (clip, pipeline) in [
+            (NO_CLIP, VectorPipeline::Points),
+            (0, VectorPipeline::Shapes),
+        ] {
+            let mut item = cloud(1, 5, 0.5);
+            item.clip = clip;
+            let flat = FlatScene {
+                items: vec![item],
+                clips: if clip == NO_CLIP {
+                    Vec::new()
+                } else {
+                    vec![crate::flat::ClipScope {
+                        one_sided: false,
+                        parent: NO_CLIP,
+                        mask: Vec::new(),
+                    }]
+                },
+                ..FlatScene::default()
+            };
+            let (mut packer, mut items) = (
+                VectorPacker::new(DEFAULT_PAGE_BYTES),
+                VectorItems::default(),
+            );
+            let draws = packer.pack(&flat, &mut items, &all, &frame(&views));
+            assert_eq!(draws.transparent.runs, vec![((0, pipeline), 1)]);
         }
     }
 
@@ -1495,8 +1560,11 @@ mod tests {
             arena.1.ranges(); // as uploaded
         }
         let draws = packer.pack(&flat, &mut items, &Changes::default(), &frame(&views));
-        assert_eq!(draws.opaque.runs, vec![(0, 1)]);
-        assert_eq!(draws.transparent.runs, vec![(0, 1)]);
+        assert_eq!(draws.opaque.runs, vec![((0, VectorPipeline::Shapes), 1)]);
+        assert_eq!(
+            draws.transparent.runs,
+            vec![((0, VectorPipeline::Shapes), 1)]
+        );
         for (name, arena) in packer.pages[0].arenas_mut() {
             assert_eq!(arena.ranges(), Some(Vec::new()), "{name} written again");
         }

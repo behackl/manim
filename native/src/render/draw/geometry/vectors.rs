@@ -22,7 +22,7 @@ use crate::render::draw::geometry::images::ImageTexture;
 use crate::render::draw::uploads::Records;
 use crate::render::draw::{write_records, Pictures};
 use crate::render::packet::records::Frame;
-use crate::render::packet::{DrawList, ShadowDraws};
+use crate::render::packet::{DrawList, ShadowDraws, VectorPipeline};
 
 /// Bytes of one indirect draw (`DrawIndirectArgs`).
 const DRAW_SIZE: u64 = 16;
@@ -50,6 +50,9 @@ enum Role {
     Opaque(Meshes),
     /// Frame pass with blending, drawn back to front after the opaque list.
     Transparent(Meshes),
+    /// Point clouds in the frame pass (`vs_points`, `fs_points`): `blend`
+    /// for the transparent list.
+    Points { meshes: Meshes, blend: bool },
     /// Clip mask pass: blending, no depth buffer.
     Mask,
     /// Shadow map pass: depth only, seen from a light.
@@ -75,6 +78,7 @@ struct Run {
     first: u64,
     count: u32,
     page: usize,
+    pipeline: VectorPipeline,
 }
 
 /// A shadow map frame to draw from: the shadow frames buffer and this
@@ -233,8 +237,13 @@ impl VectorGeometry {
             let runs: Vec<Run> = list
                 .runs
                 .iter()
-                .map(|&(page, count)| {
-                    let run = Run { first, count, page };
+                .map(|&((page, pipeline), count)| {
+                    let run = Run {
+                        first,
+                        count,
+                        page,
+                        pipeline,
+                    };
                     first += count as u64;
                     run
                 })
@@ -425,10 +434,25 @@ impl VectorGeometry {
                 }
             }
         }
-        self.pipeline(gpu, role, sample_count);
-        pass.set_pipeline(&self.pipelines[&(role, sample_count)]);
+        let mut pipeline = None;
         let mut bound = None;
         for run in runs.iter().filter(|run| run.count > 0) {
+            let run_role = match (run.pipeline, role) {
+                (VectorPipeline::Points, Role::Opaque(meshes)) => Role::Points {
+                    meshes,
+                    blend: false,
+                },
+                (VectorPipeline::Points, Role::Transparent(meshes)) => Role::Points {
+                    meshes,
+                    blend: true,
+                },
+                _ => role,
+            };
+            if pipeline != Some(run_role) {
+                self.pipeline(gpu, run_role, sample_count);
+                pass.set_pipeline(&self.pipelines[&(run_role, sample_count)]);
+                pipeline = Some(run_role);
+            }
             if bound != Some(run.page) {
                 let page = &self.pages[run.page];
                 let group = match &shadow {
@@ -472,6 +496,20 @@ impl VectorGeometry {
             // translucent stroke crosses itself or its joints overlap, it
             // blends over itself and shows darker or brighter there
             // (native/docs/stroke_aa.md).
+            Role::Points { meshes, blend } => (
+                Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                match meshes {
+                    Meshes::Shown => "fs_points_over_meshes",
+                    Meshes::None => "fs_points",
+                },
+                vec![Some(color_target(blend))],
+            ),
             Role::Opaque(meshes) | Role::Transparent(meshes) => (
                 Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
@@ -493,7 +531,10 @@ impl VectorGeometry {
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(match role {
+                        Role::Points { .. } => "vs_points",
+                        _ => "vs_main",
+                    }),
                     compilation_options: Default::default(),
                     buffers: &[],
                 },

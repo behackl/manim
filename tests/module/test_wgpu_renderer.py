@@ -364,6 +364,16 @@ def test_native_point_clouds_fade_with_their_node(monkeypatch):
     assert 100 < faded.max() < 160  # half of white over black, in sRGB values
 
 
+def test_meshes_hide_the_point_clouds_behind_them():
+    sphere = Sphere(radius=1.5).shift(OUT)
+    points = np.c_[np.random.default_rng(2).uniform(-3, 3, (4000, 2)), -np.ones(4000)]
+    cloud = _cloud(points, [[1, 0, 0, 1]], width=4)
+    pixels = _pixels(WgpuRenderer, [sphere, cloud], lights=[PointLight([0, 0, 10])])
+    red = (pixels[..., 0] > 150) & (pixels[..., 1] < 80)
+    assert not red[H // 2 - 20 : H // 2 + 20, W // 2 - 20 : W // 2 + 20].any()
+    assert red[H // 2 - 60 : H // 2 + 60, W // 2 + 45 : W // 2 + 60].any()
+
+
 def test_a_point_cloud_that_grows_is_drawn_whole():
     # More points than before: they move to a new range of the native buffers.
     first = _cloud([[0.0, 0, 0]], [[1, 1, 1, 1]], width=10)

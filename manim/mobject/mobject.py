@@ -3771,9 +3771,15 @@ class Mobject:
 
     def _become(self, mobject: Mobject, *, match_style: bool) -> None:
         """Take one family member's geometry and, for become, its appearance."""
-        self.points = mobject.points
+        self._take_points(mobject)
         if match_style:
             self.interpolate_color(self, mobject, 1)
+
+    def _take_points(self, mobject: Mobject) -> None:
+        """Take the points of ``mobject`` (see :meth:`become`). Mobjects placed by
+        a matrix take its placement too.
+        """
+        self.points = np.array(mobject.points)
 
     def _throw_error_if_no_points(self) -> None:
         if self.has_no_points():

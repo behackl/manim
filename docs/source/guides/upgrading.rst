@@ -223,6 +223,12 @@ drawn as meshes on OpenGL and as sorted faces on Cairo:
   surface and a path cannot be transformed into each other. In contrast,
   :meth:`.Mobject.become` replaces a surface's geometry, including its triangles,
   so it also works between surfaces of different resolutions.
+- A mesh keeps the points it was made with (:attr:`.MeshMobject.vertices`) and a
+  4x4 matrix that places them (:attr:`.MeshMobject.matrix`). Shifting, rotating,
+  scaling, stretching and applying a matrix change only the matrix. ``points`` is
+  still where the mesh is: reading it gives the placed points, and assigning it
+  sets the vertices and resets the matrix, so code that reads or writes points
+  works as before.
 
 The faces of solids are meshes
 ------------------------------

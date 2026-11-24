@@ -40,6 +40,7 @@ from manim.renderer.snapshot import (
     RPath,
     RPoints,
     RSolidColor,
+    placed_points,
 )
 
 from ._path_buffers import Geometry, GradientTable, PathColors, PathPaints, concatenate
@@ -520,7 +521,13 @@ class SnapshotDrawing:
             placed = self._placed_target(frame, kind)
             payload = node.payload
             if shift is not None:
-                payload = payload._replace(points=payload.points + shift)
+                if isinstance(payload, RMesh):
+                    # Placed first, then moved with the camera: A p + t + s.
+                    placed = placed_points(payload.points, node.transform)
+                    payload = payload._replace(points=placed + shift)
+                    node = node._replace(transform=None)
+                else:
+                    payload = payload._replace(points=payload.points + shift)
             if isinstance(payload, RPoints):
                 self._draw_points(placed, payload)
             elif isinstance(payload, RMesh):
@@ -710,7 +717,8 @@ class SnapshotDrawing:
             return self._faceted(node, mesh, textured)
         count = len(mesh.points)
         vertices = np.zeros(count, dtype=_MESH_DTYPE)
-        vertices["point"] = mesh.points
+        # Placed on the CPU, as the normals are computed from the placed points.
+        vertices["point"] = placed_points(mesh.points, node.transform)
         vertices["normal"] = self._normals.get(node, mesh)
         rgbas = np.asarray(mesh.rgbas)
         if len(rgbas) == count:
@@ -742,7 +750,7 @@ class SnapshotDrawing:
         # in order.
         corners = faces[:, fan].reshape(-1)
         vertices = np.zeros(len(corners), dtype=_MESH_DTYPE)
-        vertices["point"] = np.asarray(mesh.points)[corners]
+        vertices["point"] = placed_points(mesh.points, node.transform)[corners]
         vertices["normal"] = self._normals.get(node, mesh)[corners]
         rgbas = np.asarray(mesh.rgbas)
         vertices["color"] = (
@@ -1322,7 +1330,7 @@ class _MeshBuffers:
     """
 
     #: The slots a mesh's vertices are made from.
-    _SLOTS = ("geometry", "rgbas", "uvs", "stroke")
+    _SLOTS = ("geometry", "transform", "rgbas", "uvs", "stroke")
 
     def __init__(self, renderer: OpenGLRenderer) -> None:
         self._renderer = renderer
@@ -1391,8 +1399,8 @@ class _MeshBuffers:
 
 
 class _NormalCache:
-    """Vertex normals of meshes by uid, kept while their ``"geometry"`` slot (points
-    and triangles) keeps its version.
+    """Vertex normals of meshes by uid, of their placed points, kept while their
+    ``"geometry"`` and ``"transform"`` slots keep their versions.
 
     A moving mesh gets new points every frame, so its normals are computed again;
     the :class:`.NormalAccumulator` of its triangles (which vertices share a point,
@@ -1401,8 +1409,8 @@ class _NormalCache:
     """
 
     def __init__(self) -> None:
-        self._current: dict[MobjectUid, tuple[int, Vector3D_Array]] = {}
-        self._previous: dict[MobjectUid, tuple[int, Vector3D_Array]] = {}
+        self._current: dict[MobjectUid, tuple[tuple[int, int], Vector3D_Array]] = {}
+        self._previous: dict[MobjectUid, tuple[tuple[int, int], Vector3D_Array]] = {}
         self._accumulators: dict[MobjectUid, NormalAccumulator] = {}
 
     def next_frame(self) -> None:
@@ -1415,18 +1423,22 @@ class _NormalCache:
         }
 
     def get(self, node: RNode, mesh: RMesh) -> Vector3D_Array:
-        key = node.versions.get("geometry", 0)
+        versions = node.versions
+        key = (versions.get("geometry", 0), versions.get("transform", 0))
         entry = self._current.get(node.uid) or self._previous.get(node.uid)
         if entry is None or entry[0] != key:
-            entry = (key, self._accumulator(node.uid, mesh).normals(mesh.points))
+            points = placed_points(mesh.points, node.transform)
+            entry = (key, self._accumulator(node.uid, mesh, points).normals(points))
         self._current[node.uid] = entry
         return entry[1]
 
-    def _accumulator(self, uid: int, mesh: RMesh) -> NormalAccumulator:
+    def _accumulator(
+        self, uid: int, mesh: RMesh, points: np.ndarray
+    ) -> NormalAccumulator:
         kept = self._accumulators.get(uid)
-        if kept is not None and kept.fits(mesh.points, mesh.triangles):
+        if kept is not None and kept.fits(points, mesh.triangles):
             return kept
-        accumulator = NormalAccumulator(mesh.points, mesh.triangles)
+        accumulator = NormalAccumulator(points, mesh.triangles)
         self._accumulators[uid] = accumulator
         return accumulator
 

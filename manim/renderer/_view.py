@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from manim.renderer.projection import project_points
-from manim.renderer.snapshot import FacingCamera, FixedInFrame, RMesh
+from manim.renderer.snapshot import FacingCamera, FixedInFrame, RMesh, placed_points
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -105,8 +105,9 @@ def sort_for_display(state: CameraState, nodes: Sequence[RNode]) -> Sequence[RNo
         payload = node.payload
         reference_point: Point3D | None = getattr(payload, "depth_reference", None)
         if isinstance(payload, RMesh) and len(payload.points):
-            # A whole mesh (on OpenGL; Cairo sorts its faces) goes by its middle.
-            points = np.asarray(payload.points)
+            # A whole mesh (on OpenGL; Cairo sorts its faces) goes by the middle of
+            # the box of its placed points.
+            points = placed_points(np.asarray(payload.points), node.transform)
             reference_point = (points.min(axis=0) + points.max(axis=0)) / 2
         if reference_point is None:
             return np.inf  # type: ignore[no-any-return]

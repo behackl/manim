@@ -35,8 +35,8 @@ other states, as a call can come from elsewhere (:meth:`.Scene.get_image`).
 
     import numpy as np
 
-    from manim.renderer.protocol import PixelFrame, RenderConfig, Renderer, RendererState
-    from manim.renderer.snapshot import RNode
+    from manim.renderer.protocol import PixelFrame, RendererState
+    from manim.renderer.snapshot import placed_points
 
 
     class PlainRenderer(Renderer):
@@ -62,8 +62,9 @@ other states, as a call can come from elsewhere (:meth:`.Scene.get_image`).
                 points = node.payload.points
                 if points.ndim != 2 or len(points) == 0:
                     continue
-                # the bounding box of the node's points, in pixels
-                xy = (points[:, :2] - np.asarray(camera.center)[:2]) * scale
+                # A mesh is placed by the node's transform (see below).
+                points = placed_points(points, node.transform)
+                xy = (points[:, :2] - camera.center[:2]) * scale
                 low = np.floor(xy.min(axis=0) + [width / 2, height / 2]).astype(int)
                 high = np.ceil(xy.max(axis=0) + [width / 2, height / 2]).astype(int)
                 # clipped to the frame; row zero is the top
@@ -97,6 +98,25 @@ scene order among themselves, and are never ordered or hidden by the depth of th
 scene. They are drawn as if the camera had its default frame, centered at the
 origin. A fixed mesh hides its own triangles but neither tests against nor
 leaves the depth of anything else.
+
+**Meshes are placed by a transform.** A mesh's points (``RMesh.points``) are where
+it was made; ``node.transform`` is a 4x4 affine matrix that takes them to the scene,
+or ``None`` for none. Moving, rotating or scaling a mesh changes only the transform
+(and the ``"transform"`` slot of ``node.versions``), so a renderer can keep what it
+made from the points and place it anew. A renderer that places points itself calls
+:func:`~manim.renderer.snapshot.placed_points`, as the example does:
+
+.. code-block:: python
+
+    sphere = Sphere().shift(2 * RIGHT)  # a mesh, moved
+    node = snapshot(sphere)
+    node.payload.points  # where the sphere was made, around the origin
+    node.transform  # the 4x4 matrix with the shift
+    placed_points(node.payload.points, node.transform)  # around (2, 0, 0)
+
+The transform comes before fixing in the frame or in orientation. Normals of a
+placed mesh turn with the cofactor matrix of its linear part, which keeps them
+perpendicular to the faces under any affine map, mirrors and shears included.
 
 ``node.key`` tells whether a node changed: equal keys mean the same drawing from
 the same view, so a renderer can keep what it made for a node (a path, a texture)

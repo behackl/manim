@@ -243,6 +243,8 @@ drawn as meshes on OpenGL and as sorted faces on Cairo:
   still where the mesh is: reading it gives the placed points, and assigning it
   sets the vertices and resets the matrix, so code that reads or writes points
   works as before.
+- Point clouds (:class:`.PMobject` and its subclasses) are placed the same way:
+  :attr:`.PMobject.local_points` and :attr:`.PMobject.matrix`.
 
 The faces of solids are meshes
 ------------------------------

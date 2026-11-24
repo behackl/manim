@@ -518,10 +518,10 @@ class SnapshotDrawing:
             run, run_geometry = [], []
             self._target = self._placed_target(kind)
             payload = node.payload
-            if shift is not None and not isinstance(payload, RMesh):
+            if shift is not None and not isinstance(payload, (RMesh, RPoints)):
                 payload = payload._replace(points=payload.points + shift)
             if isinstance(payload, RPoints):
-                self._draw_points(payload)
+                self._draw_points(node, payload, shift)
             elif isinstance(payload, RMesh):
                 self._draw_mesh(node, payload, shift)
             elif isinstance(payload, RImage):
@@ -586,7 +586,12 @@ class SnapshotDrawing:
         for group in _groups(nodes, geometry, screen):
             self._draw_group(group, screen)
 
-    def _draw_points(self, cloud: RPoints) -> None:
+    def _draw_points(
+        self, node: RNode, cloud: RPoints, shift: np.ndarray | None = None
+    ) -> None:
+        """Draw a point cloud, placed in the shader by its node's transform and then
+        moved by ``shift`` (fixed orientation).
+        """
         if len(cloud.points) == 0:
             return
         vertices = np.empty(len(cloud.points), dtype=_POINT_DTYPE)
@@ -597,6 +602,13 @@ class SnapshotDrawing:
             if len(rgbas) == len(cloud.points)
             else np.resize(rgbas, (len(cloud.points), 4))
         )
+        if node.transform is None:
+            linear, offset = _IDENTITY3, np.zeros(3)
+        else:
+            matrix = np.asarray(node.transform, dtype=float)
+            linear, offset = matrix[:3, :3], matrix[:3, 3]
+        if shift is not None:
+            offset = offset + shift
         self._renderer.context.enable(moderngl.PROGRAM_POINT_SIZE)
         self._pass(
             "point_cloud",
@@ -604,6 +616,9 @@ class SnapshotDrawing:
             "3f 4f",
             moderngl.POINTS,
             point_size=float(max(1, int(self._point_thickness(cloud.stroke_width)))),
+            # GLSL matrices are column-major.
+            model_linear=tuple(linear.T.flatten()),
+            model_offset=tuple(offset),
         )
 
     def _point_thickness(self, stroke_width: float) -> float:
@@ -889,7 +904,7 @@ class SnapshotDrawing:
         primitive: int,
         indices: np.ndarray | None = None,
         depth_test: bool = False,
-        **uniforms: float,
+        **uniforms: Any,
     ) -> None:
         """Draw ``vertices`` with a shader, blending into the frame.
 

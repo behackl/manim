@@ -16,9 +16,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from manim.appearance.material import UnlitMaterial
-from manim.appearance.paint import Paint
+from manim.mobject._placement import _IDENTITY, _MatrixPlaced
 from manim.mobject.mobject import Mobject
-from manim.mobject.three_d.mesh import _IDENTITY, MeshMobject
+from manim.mobject.three_d.mesh import MeshMobject
 from manim.mobject.types.image_mobject import (
     AbstractImageMobject,
     ImageMobjectFromCamera,
@@ -219,8 +219,8 @@ def snapshot(mobject: Mobject) -> RNode | None:
     versions: dict[str, int] = mobject.__dict__.get("_field_versions", {})
     placement = placement_of(mobject)
     transform = None
-    if isinstance(payload, RMesh):
-        # Only meshes are placed by a matrix; the identity is no transform.
+    if isinstance(payload, (RMesh, RPoints)) and isinstance(mobject, _MatrixPlaced):
+        # Meshes and point clouds are placed by a matrix.
         matrix = mobject.matrix
         # The identity, also when moves composed to it: no transform.
         transform = (
@@ -300,8 +300,9 @@ def _payload(mobject: Mobject) -> tuple[Payload | None, dict[str, tuple[str, ...
             mobject.stroke_width,
         ), _MESH_SLOTS
     if isinstance(mobject, PMobject):
-        return RPoints(mobject.points, mobject.rgbas, mobject.stroke_width), {
-            "geometry": ("points",),
+        return RPoints(mobject.local_points, mobject.rgbas, mobject.stroke_width), {
+            "geometry": ("local_points",),
+            "transform": ("matrix",),
             "colors": ("rgbas", "stroke_width"),
         }
     if isinstance(mobject, AbstractImageMobject):

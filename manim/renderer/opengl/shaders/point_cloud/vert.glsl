@@ -6,6 +6,9 @@ in vec3 point;
 in vec4 color;
 
 uniform float point_size;
+// Where the cloud is (RNode.transform): placed = model_linear * point + model_offset.
+uniform mat3 model_linear;
+uniform vec3 model_offset;
 
 out vec4 v_color;
 
@@ -15,5 +18,5 @@ out vec4 v_color;
 void main(){
     v_color = color;
     gl_PointSize = point_size;
-    gl_Position = get_gl_Position(position_point_into_frame(point));
+    gl_Position = get_gl_Position(position_point_into_frame(model_linear * point + model_offset));
 }

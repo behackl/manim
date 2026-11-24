@@ -34,12 +34,12 @@ For reuse:
 
 A renderer may also ignore both and draw everything every frame.
 
-A mesh is placed by :attr:`RNode.transform`: its payload's points are where the mesh
-was made, and the transform takes them to the scene. Moving a mesh changes only the
-transform (and the ``"transform"`` slot), so a renderer can keep what it made from the
-points. A renderer must honour it: :func:`placed_points` gives the placed points, for
-renderers that place points themselves. Other payloads have no transform; their
-points are where they are drawn.
+Meshes and point clouds are placed by :attr:`RNode.transform`: their payload's
+points are where they were made, and the transform takes them to the scene. Moving
+one changes only the transform (and the ``"transform"`` slot), so a renderer can keep
+what it made from the points. A renderer must honour it: :func:`placed_points` gives
+the placed points, for renderers that place points themselves. Other payloads have no
+transform; their points are where they are drawn.
 
 Payload arrays are the mobjects' field values: read-only, and shared, not copied
 (see :mod:`manim.utils.versioned_fields`). The module imports no mobject module; snapshots
@@ -182,7 +182,10 @@ class RPath(NamedTuple):
 class RPoints(NamedTuple):
     """A point cloud: the snapshot of a :class:`~.PMobject`.
 
-    Slots: ``"geometry"`` (``points``), ``"colors"`` (``rgbas``, ``stroke_width``).
+    Slots: ``"geometry"`` (``points``), ``"colors"`` (``rgbas``, ``stroke_width``),
+    and the node's ``"transform"``.
+
+    ``points`` are where the cloud was made: :attr:`RNode.transform` places them.
     """
 
     points: Point3D_Array
@@ -289,10 +292,10 @@ class RNode(NamedTuple):
     #: How the node is placed in the view. See the module documentation.
     placement: Placement
 
-    #: Where a mesh is: a 4x4 affine matrix (last row ``0, 0, 0, 1``) that takes
-    #: the payload's points to the scene, applied before fixing in frame or
-    #: orientation; ``None`` for the identity and for every other payload. Its
-    #: version is the ``"transform"`` slot.
+    #: Where a mesh or a point cloud is: a 4x4 affine matrix (last row ``0, 0, 0,
+    #: 1``) that takes the payload's points to the scene, applied before fixing in
+    #: frame or orientation; ``None`` for the identity and for every other payload.
+    #: Its version is the ``"transform"`` slot.
     transform: np.ndarray | None = None
 
     @property

@@ -47,13 +47,22 @@ pub struct VectorData<'a> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Role {
     /// Frame pass, no blending; overlap is resolved by the depth test.
-    Opaque,
+    Opaque(Meshes),
     /// Frame pass with blending, drawn back to front after the opaque list.
-    Transparent,
+    Transparent(Meshes),
     /// Clip mask pass: blending, no depth buffer.
     Mask,
     /// Shadow map pass: depth only, seen from a light.
     Shadow(ShadowStencil),
+}
+
+/// Whether a frame pass draws over meshes: each sample is then tested
+/// against their depth (`fs_main`, shaded per sample); without, shapes are
+/// shaded once per pixel (`fs_flat`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Meshes {
+    Shown,
+    None,
 }
 
 /// "Over" blending of premultiplied colors; in mask passes the alpha
@@ -277,14 +286,26 @@ impl VectorGeometry {
         self.draw(gpu, pass, Role::Mask, sample_count, &runs, None);
     }
 
-    /// Draw all opaque, then all transparent shapes into the frame.
-    pub fn draw_color(&mut self, gpu: &Gpu, pass: &mut wgpu::RenderPass, sample_count: u32) {
+    /// Draw all opaque, then all transparent shapes into the frame, over
+    /// the meshes' depth if the frame `has_meshes`.
+    pub fn draw_color(
+        &mut self,
+        gpu: &Gpu,
+        pass: &mut wgpu::RenderPass,
+        sample_count: u32,
+        has_meshes: bool,
+    ) {
         let (opaque, transparent) = (self.opaque.clone(), self.transparent.clone());
-        self.draw(gpu, pass, Role::Opaque, sample_count, &opaque, None);
+        let meshes = if has_meshes {
+            Meshes::Shown
+        } else {
+            Meshes::None
+        };
+        self.draw(gpu, pass, Role::Opaque(meshes), sample_count, &opaque, None);
         self.draw(
             gpu,
             pass,
-            Role::Transparent,
+            Role::Transparent(meshes),
             sample_count,
             &transparent,
             None,
@@ -451,7 +472,7 @@ impl VectorGeometry {
             // translucent stroke crosses itself or its joints overlap, it
             // blends over itself and shows darker or brighter there
             // (native/docs/stroke_aa.md).
-            Role::Opaque | Role::Transparent => (
+            Role::Opaque(meshes) | Role::Transparent(meshes) => (
                 Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
                     depth_write_enabled: Some(true),
@@ -459,8 +480,11 @@ impl VectorGeometry {
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                "fs_main",
-                vec![Some(color_target(role == Role::Transparent))],
+                match meshes {
+                    Meshes::Shown => "fs_main",
+                    Meshes::None => "fs_flat",
+                },
+                vec![Some(color_target(matches!(role, Role::Transparent(_))))],
             ),
         };
         gpu.device

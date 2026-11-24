@@ -234,6 +234,9 @@ fn faces_camera(object: Object) -> bool {
     return dot(cross(x_axis, y_axis), towards_camera(origin)) > 0.0;
 }
 
+// Frames with meshes: each sample is tested against the meshes' depth at
+// that sample, so reading `sample_index` shades every sample on its own
+// (with 4 MSAA samples, four times the work of `fs_flat`).
 @fragment
 fn fs_main(in: VertexOutput, @builtin(sample_index) sample: u32) -> FragmentOutput {
     // Derivatives must be taken before any fragment may be discarded.
@@ -246,6 +249,20 @@ fn fs_main(in: VertexOutput, @builtin(sample_index) sample: u32) -> FragmentOutp
     if hidden_by_meshes(in.clip_position, sample, slope) {
         discard;
     }
+    return layered_fragment(in, coverage, gradients, fine_slope);
+}
+
+// Frames without meshes: nothing to hide shapes, so one shading per pixel,
+// written to the samples it covers.
+@fragment
+fn fs_flat(in: VertexOutput) -> FragmentOutput {
+    let fine_slope = layer_slope(in);
+    let gradients = picture_gradients(in);
+    let coverage = stroke_coverage(in.edge, fwidth(in.edge));
+    return layered_fragment(in, coverage, gradients, fine_slope);
+}
+
+fn layered_fragment(in: VertexOutput, coverage: f32, gradients: vec4<f32>, fine_slope: f32) -> FragmentOutput {
     var covered = in;
     covered.color.a *= coverage;
     var out: FragmentOutput;

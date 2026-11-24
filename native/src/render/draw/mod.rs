@@ -214,7 +214,7 @@ impl Drawer {
                 .draw(gpu, encoder, targets, has_meshes, translucent)?;
         }
         self.empty_3d = if has_meshes { None } else { Some(generation) };
-        vector::draw(gpu, encoder, targets, &mut self.vectors);
+        vector::draw(gpu, encoder, targets, &mut self.vectors, has_meshes);
         if translucent {
             translucent::draw(gpu, encoder, targets, &mut self.meshes, &self.lighting_pass);
         }

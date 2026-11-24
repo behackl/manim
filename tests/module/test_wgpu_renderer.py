@@ -8,7 +8,9 @@ import pytest
 from manim import (
     BLUE,
     DOWN,
+    IN,
     LEFT,
+    OUT,
     RED,
     RIGHT,
     UP,
@@ -96,6 +98,19 @@ def test_a_three_d_camera_draws_meshes_in_perspective():
     lit = pixels[..., :3].max(axis=-1) > 30
     assert lit[H // 2, W // 2]
     assert 0.05 < lit.mean() < 0.5
+
+
+def test_meshes_hide_the_shapes_behind_them():
+    # A red square behind a sphere, drawn after it: the sphere hides it where
+    # they overlap, and shapes are drawn per sample over meshes.
+    sphere = Sphere(radius=1.5).shift(OUT)
+    square = Square(5, color=RED, fill_opacity=1).shift(IN)
+    pixels = _pixels(WgpuRenderer, [sphere, square], lights=[PointLight([0, 0, 10])])
+    red = (pixels[..., 0] > 150) & (pixels[..., 1] < 120)
+    # 22.5 pixels a unit: the sphere's disc is about 34 pixels wide around the
+    # centre, the square reaches 56 pixels from it.
+    assert not red[H // 2 - 20 : H // 2 + 20, W // 2 - 20 : W // 2 + 20].any()
+    assert red[H // 2 - 50, W // 2 + 50]
 
 
 def test_lights_shade_meshes_and_without_lights_nothing_is_shaded():

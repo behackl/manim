@@ -86,12 +86,17 @@ impl WgpuRenderer {
     }
 
     /// The tree under `root` seen with `config`: an `(H, W, 4)` uint8
-    /// array, sRGB, straight alpha, first row at the top.
+    /// array, sRGB, straight alpha, first row at the top. `overlay`, a
+    /// pair `(root, camera)`, is another tree (another root uid) drawn over
+    /// it, seen by `camera` with the frame's other settings and without
+    /// camera views: mobjects fixed in the frame.
+    #[pyo3(signature = (root, config, overlay=None))]
     fn render<'py>(
         &mut self,
         py: Python<'py>,
         root: &Bound<'py, PyAny>,
         config: &Bound<'py, PyAny>,
+        overlay: Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let key = pipeline_key(config)?;
         let (width, height) = (key.width, key.height);
@@ -114,10 +119,19 @@ impl WgpuRenderer {
             // The `ToneMapOperator` member's value (TONE_MAP_* in color.wgsl).
             tone_map: config.getattr("tone_map")?.getattr("value")?.extract()?,
         };
-        let mut sub_frames = vec![SubFrame {
-            weight: 1.0,
-            views: vec![view],
-        }];
+        let mut views = vec![view];
+        if let Some((overlay_root, overlay_camera)) = overlay {
+            let update = self.resolvers.sync(&node_of(&overlay_root)?)?;
+            let mut settings = view_settings(config)?;
+            settings.camera = camera(&overlay_camera)?;
+            settings.camera_views = Vec::new();
+            views.push(View {
+                source: ViewSource::Scene(update),
+                settings,
+                tone_map: config.getattr("tone_map")?.getattr("value")?.extract()?,
+            });
+        }
+        let mut sub_frames = vec![SubFrame { weight: 1.0, views }];
         let (r, g, b, a): (f32, f32, f32, f32) = config.getattr("background_rgba")?.extract()?;
         let background = [r, g, b, a];
         if !self

@@ -23,7 +23,7 @@ from PIL.Image import Resampling
 
 from manim.renderer import _view
 from manim.renderer._lighting import is_lit
-from manim.renderer._mesh import NormalAccumulator, faces_of
+from manim.renderer._mesh import NormalAccumulator, cofactors, faces_of
 from manim.renderer._paint import check_paint, paint_colors, shows
 from manim.renderer._reuse import PrefixMemo, node_key, view_key
 from manim.renderer.projection import project_points
@@ -378,6 +378,11 @@ class _Screen(NamedTuple):
 class SnapshotDrawing:
     """Draws render snapshots into the renderer's frame buffer."""
 
+    #: Place meshes on the CPU (points and normals of the placed points, uploaded
+    #: whenever a mesh moves) instead of in the shader: the reference the shader's
+    #: placement is tested against.
+    place_meshes_on_cpu: bool = False
+
     def __init__(self, renderer: OpenGLRenderer) -> None:
         self._renderer = renderer
         self._geometry = _GeometryCache()
@@ -513,20 +518,12 @@ class SnapshotDrawing:
             run, run_geometry = [], []
             self._target = self._placed_target(kind)
             payload = node.payload
-            if shift is not None:
-                if isinstance(payload, RMesh):
-                    # Placed first, then moved with the camera: A p + t + s.
-                    placed = placed_points(payload.points, node.transform)
-                    payload = payload._replace(points=placed + shift)
-                    node = node._replace(transform=None)
-                else:
-                    payload = payload._replace(points=payload.points + shift)
+            if shift is not None and not isinstance(payload, RMesh):
+                payload = payload._replace(points=payload.points + shift)
             if isinstance(payload, RPoints):
                 self._draw_points(payload)
             elif isinstance(payload, RMesh):
-                # A shifted mesh (fixed orientation) moves with the camera: its
-                # buffers are not kept, so the shift never ends up in kept ones.
-                self._draw_mesh(node, payload, keep=shift is None)
+                self._draw_mesh(node, payload, shift)
             elif isinstance(payload, RImage):
                 self._draw_image(node, payload)
             elif isinstance(payload, RCameraView) and views:
@@ -616,10 +613,17 @@ class SnapshotDrawing:
         base = sum(self._target.reference_size)
         return 1 + (stroke_width - 1) * base / sum(self._target.size)
 
-    def _draw_mesh(self, node: RNode, mesh: RMesh, keep: bool = True) -> None:
-        """Draw a mesh. Its vertex buffers are kept while the slots they are made
-        from keep their versions (with ``keep``); the camera and the lights are
-        set once per target, not per mesh.
+    def _draw_mesh(
+        self, node: RNode, mesh: RMesh, shift: np.ndarray | None = None
+    ) -> None:
+        """Draw a mesh, placed by its node's transform and then moved by ``shift``
+        (fixed orientation: a shift that follows the camera).
+
+        The shader places the mesh: its vertex buffers hold the points where it was
+        made and are kept while the slots they are made from keep their versions,
+        however it moves. The camera and the lights are set once per target, not
+        per mesh. With :attr:`place_meshes_on_cpu`, and for placements that flatten
+        the mesh, the points are placed here instead, as the reference.
         """
         count = len(mesh.points)
         if count == 0 or len(mesh.triangles) == 0:
@@ -661,13 +665,30 @@ class SnapshotDrawing:
             0.5 * STROKE_WIDTH_UNIT * float(mesh.stroke_width) * pixels_per_unit,
         )
         textured = texture is not None
-        if keep:
+        normal = (
+            None
+            if node.transform is None
+            else cofactors(np.asarray(node.transform)[:3, :3])
+        )
+        on_cpu = self.place_meshes_on_cpu or _flattens(node.transform, normal)
+        if on_cpu:
+            # Placed (and shifted) points in the buffers: the placement uniforms
+            # are the identity. Shifted buffers are made for this frame only.
+            _set_placement(program, None, None)
+            node = node._replace(versions={**node.versions, "placed_on_cpu": 1})
+            if shift is None:
+                buffers = self._meshes.get(
+                    node, mesh, textured, program, self._placed_vertices
+                )
+                temporary = None
+            else:
+                vertices, indices = self._placed_vertices(node, mesh, textured)
+                vertices["point"] += shift
+                buffers = temporary = self._meshes.make(program, vertices, indices)
+        else:
+            _set_placement(program, node.transform, shift, normal)
             buffers = self._meshes.get(node, mesh, textured, program, self._vertices)
             temporary = None
-        else:
-            buffers = temporary = self._meshes.make(
-                program, *self._vertices(node, mesh, textured)
-            )
         framebuffer = target.framebuffer
         try:
             if mesh.depth_test:
@@ -696,16 +717,41 @@ class SnapshotDrawing:
     def _vertices(
         self, node: RNode, mesh: RMesh, textured: bool
     ) -> tuple[np.ndarray, np.ndarray]:
-        """The vertices of a mesh for the mesh shader, and the indices of its
-        triangles.
+        """The vertices of a mesh for the mesh shader, where the mesh was made (the
+        shader places them), and the indices of its triangles.
         """
+        return self._mesh_vertices(
+            node, mesh, textured, mesh.points, self._normals.local(node, mesh)
+        )
+
+    def _placed_vertices(
+        self, node: RNode, mesh: RMesh, textured: bool
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """As :meth:`_vertices`, with the points placed here and the normals of
+        the placed points.
+        """
+        return self._mesh_vertices(
+            node,
+            mesh,
+            textured,
+            placed_points(mesh.points, node.transform),
+            self._normals.get(node, mesh),
+        )
+
+    def _mesh_vertices(
+        self,
+        node: RNode,
+        mesh: RMesh,
+        textured: bool,
+        points: np.ndarray,
+        normals: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
         if mesh.stroke_width > 0:
-            return self._faceted(node, mesh, textured)
+            return self._faceted(mesh, textured, points, normals)
         count = len(mesh.points)
         vertices = np.zeros(count, dtype=_MESH_DTYPE)
-        # Placed on the CPU, as the normals are computed from the placed points.
-        vertices["point"] = placed_points(mesh.points, node.transform)
-        vertices["normal"] = self._normals.get(node, mesh)
+        vertices["point"] = points
+        vertices["normal"] = normals
         rgbas = np.asarray(mesh.rgbas)
         if len(rgbas) == count:
             vertices["color"] = rgbas
@@ -719,7 +765,7 @@ class SnapshotDrawing:
         return vertices, np.ascontiguousarray(mesh.triangles, dtype="i4")
 
     def _faceted(
-        self, node: RNode, mesh: RMesh, textured: bool
+        self, mesh: RMesh, textured: bool, points: np.ndarray, normals: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
         """Vertices of each triangle of its own, so that the shader can outline the
         faces (polygons as fans of triangles), and the indices of the triangles.
@@ -736,8 +782,8 @@ class SnapshotDrawing:
         # in order.
         corners = faces[:, fan].reshape(-1)
         vertices = np.zeros(len(corners), dtype=_MESH_DTYPE)
-        vertices["point"] = placed_points(mesh.points, node.transform)[corners]
-        vertices["normal"] = self._normals.get(node, mesh)[corners]
+        vertices["point"] = np.asarray(points)[corners]
+        vertices["normal"] = np.asarray(normals)[corners]
         rgbas = np.asarray(mesh.rgbas)
         vertices["color"] = (
             rgbas[corners] if len(rgbas) == len(mesh.points) else rgbas[0]
@@ -1279,8 +1325,9 @@ class _MeshBuffers:
     ages on its own, whatever else the drawing keeps.
     """
 
-    #: The slots a mesh's vertices are made from.
-    _SLOTS = ("geometry", "transform", "rgbas", "uvs", "stroke")
+    #: The slots a mesh's vertices are made from. Buffers placed on the CPU
+    #: (``"placed_on_cpu"``) are made from its transform too.
+    _SLOTS = ("geometry", "rgbas", "uvs", "stroke", "placed_on_cpu")
 
     def __init__(self, renderer: OpenGLRenderer) -> None:
         self._renderer = renderer
@@ -1307,7 +1354,12 @@ class _MeshBuffers:
         textured)``.
         """
         versions = node.versions
-        key = (*(versions.get(slot, 0) for slot in self._SLOTS), textured)
+        key: tuple[Any, ...] = (
+            *(versions.get(slot, 0) for slot in self._SLOTS),
+            textured,
+        )
+        if versions.get("placed_on_cpu"):
+            key = (*key, versions.get("transform", 0))
         entry = self._current.get(node.uid) or self._previous.pop(node.uid, None)
         if entry is not None and entry[0] == key and node.key is not None:
             self._current[node.uid] = entry
@@ -1348,6 +1400,48 @@ class _MeshBuffers:
         self._registered = False
 
 
+def _set_placement(
+    program: moderngl.Program,
+    transform: np.ndarray | None,
+    shift: np.ndarray | None,
+    normal: np.ndarray | None = None,
+) -> None:
+    """Set the mesh shader's placement: ``transform`` (``None``: the identity),
+    then ``shift``; ``normal`` is the cofactor matrix of the transform's linear
+    part, if known.
+    """
+    if transform is None:
+        linear, offset, normal = _IDENTITY3, np.zeros(3), _IDENTITY3
+    else:
+        matrix = np.asarray(transform, dtype=float)
+        linear, offset = matrix[:3, :3], matrix[:3, 3]
+        if normal is None:
+            normal = cofactors(linear)
+    if shift is not None:
+        offset = offset + shift
+    # GLSL matrices are column-major.
+    _set_uniform(program, "model_linear", tuple(linear.T.flatten()))
+    _set_uniform(program, "model_offset", tuple(offset))
+    _set_uniform(program, "model_normal", tuple(normal.T.flatten()))
+
+
+_IDENTITY3 = np.identity(3)
+
+
+def _flattens(transform: np.ndarray | None, normal: np.ndarray | None) -> bool:
+    """Whether ``transform`` maps the mesh onto a plane, a line or a point (its
+    linear part is singular): normals cannot be turned then, only computed from the
+    placed points. ``normal`` is the cofactor matrix of the linear part.
+    """
+    if transform is None or normal is None:
+        return False
+    linear = np.asarray(transform, dtype=float)[:3, :3]
+    size = float(np.abs(linear).max())
+    # The determinant: a row of the linear part times its cofactors.
+    determinant = float(linear[0] @ normal[0])
+    return size == 0 or abs(determinant) <= 1e-12 * size**3
+
+
 class _NormalCache:
     """Vertex normals of meshes by uid, of their placed points, kept while their
     ``"geometry"`` and ``"transform"`` slots keep their versions.
@@ -1359,13 +1453,14 @@ class _NormalCache:
     """
 
     def __init__(self) -> None:
-        self._current: dict[int, tuple[tuple[int, int], np.ndarray]] = {}
-        self._previous: dict[int, tuple[tuple[int, int], np.ndarray]] = {}
+        self._current: dict[Any, tuple[tuple[int, int], np.ndarray]] = {}
+        self._previous: dict[Any, tuple[tuple[int, int], np.ndarray]] = {}
         self._accumulators: dict[int, NormalAccumulator] = {}
 
     def next_frame(self) -> None:
         self._previous, self._current = self._current, {}
-        live = self._previous.keys()
+        # Entries are by uid (placed normals) and by (uid, "local").
+        live = {key if isinstance(key, int) else key[0] for key in self._previous}
         self._accumulators = {
             uid: accumulator
             for uid, accumulator in self._accumulators.items()
@@ -1373,6 +1468,7 @@ class _NormalCache:
         }
 
     def get(self, node: RNode, mesh: RMesh) -> np.ndarray:
+        """Unit normals of the mesh's placed points."""
         versions = node.versions
         key = (versions.get("geometry", 0), versions.get("transform", 0))
         entry = self._current.get(node.uid) or self._previous.get(node.uid)
@@ -1380,6 +1476,23 @@ class _NormalCache:
             points = placed_points(mesh.points, node.transform)
             entry = (key, self._accumulator(node.uid, mesh, points).normals(points))
         self._current[node.uid] = entry
+        return entry[1]
+
+    def local(self, node: RNode, mesh: RMesh) -> np.ndarray:
+        """Unit normals of the mesh's points where it was made, for the shader to
+        turn; zero where they have no direction (the shader then points them up,
+        after turning, as for placed points).
+        """
+        key = (node.uid, "local")
+        version = (node.versions.get("geometry", 0), 0)
+        entry = self._current.get(key) or self._previous.get(key)
+        if entry is None or entry[0] != version:
+            points = np.asarray(mesh.points)
+            normals = self._accumulator(node.uid, mesh, points).normals(
+                points, up=False
+            )
+            entry = (version, normals)
+        self._current[key] = entry
         return entry[1]
 
     def _accumulator(

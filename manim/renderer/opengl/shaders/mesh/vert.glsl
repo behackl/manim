@@ -9,6 +9,12 @@ in vec2 uv;
 in vec4 edge;
 in vec4 stroke;
 
+// Where the mesh is (RNode.transform): placed = model_linear * point + model_offset.
+// Normals turn with model_normal, the cofactor matrix of model_linear.
+uniform mat3 model_linear;
+uniform vec3 model_offset;
+uniform mat3 model_normal;
+
 out vec3 v_scene_point;
 out vec3 v_scene_normal;
 out vec4 v_color;
@@ -20,11 +26,16 @@ out vec4 v_stroke;
 #include ../include/get_gl_Position.glsl
 
 void main(){
-    v_scene_point = point;
-    v_scene_normal = normal;
+    vec3 placed = model_linear * point + model_offset;
+    v_scene_point = placed;
+    // Unit length per vertex, as normals computed from placed points are; a
+    // normal without direction points up, as there.
+    vec3 n = model_normal * normal;
+    float n_length = length(n);
+    v_scene_normal = n_length > 0.0 ? n / n_length : vec3(0.0, 0.0, 1.0);
     v_color = color;
     v_uv = uv;
     v_edge = edge;
     v_stroke = stroke;
-    gl_Position = get_gl_Position(position_point_into_frame(point));
+    gl_Position = get_gl_Position(position_point_into_frame(placed));
 }

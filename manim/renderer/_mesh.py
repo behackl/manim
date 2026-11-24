@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "NormalAccumulator",
+    "cofactors",
     "face_colors",
     "face_normals",
     "face_outlines",
@@ -153,9 +154,10 @@ class NormalAccumulator:
         apart = np.abs(points[vertices] - points[representatives]).max()
         return bool(apart <= size * _WELD_TOLERANCE)
 
-    def normals(self, points: np.ndarray) -> np.ndarray:
+    def normals(self, points: np.ndarray, up: bool = True) -> np.ndarray:
         """Unit normals at the vertices of ``points`` (with the triangles it was
-        made for), as :func:`vertex_normals` gives them.
+        made for), as :func:`vertex_normals` gives them; with ``up`` false,
+        vertices without a direction get a zero normal instead of ``(0, 0, 1)``.
         """
         points = np.asarray(points, dtype=float)
         a, b, c = (points[corner] for corner in self._corners)
@@ -164,7 +166,7 @@ class NormalAccumulator:
         faces[:, 0] = u[:, 1] * v[:, 2] - u[:, 2] * v[:, 1]
         faces[:, 1] = u[:, 2] * v[:, 0] - u[:, 0] * v[:, 2]
         faces[:, 2] = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
-        return _unit_or_up(np.asarray(self._matrix @ faces))
+        return _unit_or_up(np.asarray(self._matrix @ faces), up)
 
 
 def vertex_normals(
@@ -192,18 +194,39 @@ def vertex_normals(
     return _unit_or_up(normals)
 
 
-def _unit_or_up(normals: Vector3D_Array) -> Vector3D_Array:
-    """``normals`` scaled to length one; ``(0, 0, 1)`` where they have no direction."""
+def _unit_or_up(normals: np.ndarray, up: bool = True) -> np.ndarray:
+    """``normals`` scaled to length one; ``(0, 0, 1)`` (with ``up``, else zero)
+    where they have no direction.
+    """
     lengths = np.linalg.norm(normals, axis=1)
     flat = lengths < 1e-12
-    normals[flat] = (0, 0, 1)
+    normals[flat] = (0, 0, 1) if up else (0, 0, 0)
     lengths[flat] = 1
     return normals / lengths[:, None]
 
 
-def _welded(
-    points: Point3D_Array, triangles: TriangleIndices_Array
-) -> npt.NDArray[np.intp] | None:
+def cofactors(linear: np.ndarray) -> np.ndarray:
+    """The cofactor matrix of a 3x3 matrix (its inverse's transpose times its
+    determinant): it turns the normals of faces mapped by ``linear``, keeping them
+    perpendicular to the faces, with their orientation, also where ``linear``
+    mirrors or flattens.
+    """
+    # Written out: np.cross costs more than the arithmetic for one 3x3 matrix.
+    (a, b, c), (d, e, f), (g, h, i) = np.asarray(linear, dtype=float).tolist()
+    return np.array(
+        [
+            [e * i - f * h, f * g - d * i, d * h - e * g],
+            [c * h - b * i, a * i - c * g, b * g - a * h],
+            [b * f - c * e, c * d - a * f, a * e - b * d],
+        ]
+    )
+
+
+#: Distance, relative to the size of a mesh, below which vertices are one point.
+_WELD_TOLERANCE = 1e-6
+
+
+def _welded(points: np.ndarray, triangles: np.ndarray) -> np.ndarray | None:
     """For each vertex, the index of one vertex at the same point, for vertices
     that share a point and are corners of the same smooth surface; ``None`` if no
     vertices share a point.

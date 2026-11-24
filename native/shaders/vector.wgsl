@@ -596,7 +596,9 @@ fn point_color(in: PointOutput) -> vec4<f32> {
 
 fn point_fragment(in: PointOutput) -> vec4<f32> {
     let color = point_color(in);
-    if color.a <= 0.002 {
+    // Only what adds nothing even in sums: the vector layer is half floats,
+    // so thousands of faint splats of an additive cloud add up.
+    if color.a <= 1.0 / 16384.0 {
         discard;
     }
     // Premultiplied: "over" blends with it as the vector layer does, "add"

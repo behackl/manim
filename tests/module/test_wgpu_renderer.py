@@ -580,6 +580,22 @@ def test_point_cloud_opacity_multiplies_the_colour_alpha():
     assert centre(0.0) <= 1
 
 
+def test_faint_additive_splats_add_up():
+    # A thousand splats of a thousandth each make one bright one: each is a
+    # quarter of an 8-bit level, which an 8-bit vector layer would round away.
+    from manim import WHITE, PointCloud
+
+    cloud = PointCloud(
+        np.zeros((1000, 3)),
+        color=WHITE,
+        opacity=0.001,
+        size=1.0,
+        shape="gaussian",
+        blend="add",
+    )
+    assert _pixels(WgpuRenderer, [cloud])[H // 2, W // 2, 0] > 200
+
+
 def test_a_point_cloud_sends_its_data_once_while_it_moves_fades_and_restyles():
     from manim import PointCloud
 

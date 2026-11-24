@@ -27,7 +27,9 @@ use std::sync::Arc;
 
 use glam::{DMat4, DQuat, DVec3};
 
-pub use values::{Fill, Instances, Material, Mesh, Points, Stroke, SurfaceShader, Texture};
+pub use values::{
+    Fill, Instances, Material, Mesh, PointCloud, Points, Stroke, SurfaceShader, Texture,
+};
 
 static NEXT_UID: AtomicU64 = AtomicU64::new(1);
 static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
@@ -97,6 +99,9 @@ pub enum Kind {
     Shape2D { path: Path, fill: Arc<Fill> },
     /// `RCurve3D`: a stroked path in 3D whose ribbon faces the camera.
     Curve3D { path: Path },
+    /// `RPointCloud`: square points of whole pixels, drawn with the
+    /// shapes and curves (in painter's order among them, unlit).
+    Points { cloud: Arc<PointCloud> },
     /// `RShape3D`: a lit triangle mesh.
     Shape3D(Surface),
     /// `RParticles`: many copies of one mesh.
@@ -204,6 +209,9 @@ impl RNode {
             Kind::Curve3D { path } => {
                 into.push(3);
                 path.fingerprint(into);
+            }
+            Kind::Points { cloud } => {
+                into.extend([7, cloud.version]);
             }
             Kind::Shape3D(surface) => {
                 into.push(4);

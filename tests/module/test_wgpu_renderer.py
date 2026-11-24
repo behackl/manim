@@ -249,37 +249,71 @@ def _cloud(points, rgbas, width=4):
     return cloud
 
 
-def test_point_clouds_are_drawn_as_on_opengl():
-    # Opaque colours without tone mapping: the native renderer tone-maps what it
-    # draws as meshes, and blends translucent 3D in linear light (OpenGL blends
-    # sRGB values), so only these match exactly.
-    from contextlib import closing
+def _differing(wgpu, opengl, by=8):
+    """The fraction of pixels whose colours differ by more than ``by`` levels."""
+    return (np.abs(wgpu[..., :3] - opengl[..., :3]).max(-1) > by).mean()
 
+
+@pytest.mark.parametrize("alpha", [1.0, 0.6])
+def test_point_clouds_are_drawn_as_on_opengl(alpha):
+    # Overlapping squares in many colours, opaque or translucent: drawn in the
+    # cloud's order, blended as OpenGL blends them.
     from manim.renderer.opengl.renderer import OpenGLRenderer
-    from manim.renderer.wgpu.convert import ToneMap
 
-    # Points that do not overlap: where squares overlap, the renderers may draw
-    # them in another order (wgpu draws one mesh per colour).
     rng = np.random.default_rng(0)
-    grid = np.stack(np.meshgrid(np.arange(-12, 13), np.arange(-6, 7)), -1).reshape(
-        -1, 2
-    )
-    points = np.c_[
-        grid * 0.55 + rng.uniform(-0.1, 0.1, grid.shape), np.zeros(len(grid))
-    ]
-    colours = np.array([[1, 0.3, 0.6, 1], [0.2, 0.4, 1, 1], [1, 0.6, 0.2, 1]])
-    cloud = _cloud(points, colours[rng.integers(0, 3, len(points))], width=6)
-    with closing(WgpuRenderer(NativeOptions(tone_map=ToneMap.NONE))) as renderer:
-        wgpu = renderer.render(*_frame([cloud])).pixels().astype(int)
-    opengl = _pixels(OpenGLRenderer, [cloud])
-    lit_w, lit_o = wgpu[..., :3].max(-1) > 20, opengl[..., :3].max(-1) > 20
-    assert lit_w.sum() > 0
-    # The same pixels lit, up to a row or column where a square's edge lands on
-    # a pixel's centre.
-    assert (lit_w != lit_o).mean() < 0.002
-    both = lit_w & lit_o
-    # The native compositor dithers: within a few levels.
-    assert np.abs(wgpu[both, :3] - opengl[both, :3]).max() <= 8
+    points = np.c_[rng.uniform(-6, 6, (3000, 2)), np.zeros(3000)]
+    colours = np.c_[rng.uniform(0, 1, (3000, 3)), np.full(3000, alpha)]
+    cloud = _cloud(points, colours, width=6)
+    wgpu, opengl = _pixels(WgpuRenderer, [cloud]), _pixels(OpenGLRenderer, [cloud])
+    assert (wgpu[..., :3].max(-1) > 20).mean() > 0.2
+    # Up to a row or column where a square's edge lands on a pixel's centre (the
+    # native compositor dithers: within a few levels).
+    assert _differing(wgpu, opengl) < 0.002
+
+
+@pytest.mark.parametrize("alpha", [1.0, 0.7])
+def test_point_clouds_are_drawn_in_painters_order_with_shapes(alpha):
+    # Translucent ones too, which are sorted with the shapes they share a plane
+    # with.
+    from manim.renderer.opengl.renderer import OpenGLRenderer
+
+    points = np.c_[np.random.default_rng(1).uniform(-6, 6, (2000, 2)), np.zeros(2000)]
+    back = Square(4, color=RED, fill_opacity=1).shift(2 * LEFT)
+    front = Square(4, color=BLUE, fill_opacity=alpha).shift(2 * RIGHT)
+    # One colour for every point.
+    scene = [back, _cloud(points, [[0.2, 1, 0.4, alpha]], width=6), front]
+    wgpu, opengl = _pixels(WgpuRenderer, scene), _pixels(OpenGLRenderer, scene)
+    assert _differing(wgpu, opengl) < 0.002
+    # Green points show on the red square, and not on the blue one in front.
+    green = np.array([51, 255, 102]) * alpha + RED.to_rgb() * 255 * (1 - alpha)
+    white = (np.abs(wgpu[..., :3] - green) < 10).all(-1)
+    # The squares span x in [-4, 0] and [0, 4]: columns 70 to 160 and 160 to 250.
+    red = white[H // 2 - 20 : H // 2 + 20, W * 5 // 16 : W * 7 // 16]
+    blue = white[H // 2 - 20 : H // 2 + 20, W * 9 // 16 : W * 11 // 16]
+    assert red.mean() > 0.05
+    assert not blue.any()
+
+
+def test_point_clouds_become_one_native_cloud():
+    cloud = _cloud([[0.0, 0, 0], [1.0, 0, 0]], [[1, 0, 0, 1]] * 2, width=4)
+    converter = Converter()
+    root, _ = converter.root(*_frame([cloud]))
+    (made,) = [child for child in root.children if child.uid == cloud.uid]
+    assert isinstance(made, native.RPointCloud)
+    np.testing.assert_array_equal(made.positions, cloud.points.astype(np.float32))
+    # One colour for every point: sent once.
+    np.testing.assert_array_equal(made.colors, [[1, 0, 0, 1]])
+    assert made.size == 4
+
+
+def test_native_point_clouds_check_their_values():
+    with pytest.raises(ValueError, match="colors"):
+        native.RPointCloud(positions=np.zeros((3, 3)), colors=np.ones((2, 4)))
+    with pytest.raises(ValueError, match="size"):
+        native.RPointCloud(positions=np.zeros((3, 3)), size=-1.0)
+    cloud = native.RPointCloud(positions=np.zeros((3, 3)), colors=np.ones(4))
+    assert cloud.colors.shape == (1, 4)
+    assert cloud.version("positions") == cloud.version("colors")
 
 
 def test_a_moving_point_cloud_is_drawn_where_it_is():
@@ -295,6 +329,51 @@ def test_a_moving_point_cloud_is_drawn_where_it_is():
     assert row == pytest.approx(-H / 8, abs=2)
 
 
+def test_native_point_clouds_fade_with_their_node(monkeypatch):
+    # The node's alpha (a group's fade) multiplies the points' colours.
+    import manim.renderer.wgpu.convert as convert
+
+    make = convert._points_node
+
+    def half(uid, cloud, size):
+        made = make(uid, cloud, size)
+        return native.RPointCloud(
+            uid=uid, positions=made.positions, colors=made.colors, size=size, alpha=0.5
+        )
+
+    cloud = _cloud([[0.0, 0, 0]], [[1, 1, 1, 1]], width=10)
+    full = _pixels(WgpuRenderer, [cloud])[H // 2, W // 2, :3]
+    monkeypatch.setattr(convert, "_points_node", half)
+    faded = _pixels(WgpuRenderer, [cloud])[H // 2, W // 2, :3]
+    assert full.min() > 245
+    assert 100 < faded.max() < 160  # half of white over black, in sRGB values
+
+
+def test_a_point_cloud_that_grows_is_drawn_whole():
+    # More points than before: they move to a new range of the native buffers.
+    first = _cloud([[0.0, 0, 0]], [[1, 1, 1, 1]], width=10)
+    grown = _cloud([[x, 0.0, 0] for x in range(-3, 4)], [[1, 1, 1, 1]], width=10)
+    grown.uid = first.uid
+    with WgpuRenderer() as renderer:
+        renderer.render(*_frame([first]))
+        again = renderer.render(*_frame([grown])).pixels().astype(int)
+    np.testing.assert_array_equal(again, _pixels(WgpuRenderer, [grown]))
+
+
+def test_point_sizes_follow_the_frame_size():
+    # The same cloud in a frame twice as large: points twice as wide, as a fresh
+    # renderer draws them.
+    cloud = _cloud([[0.0, 0, 0], [1.0, 0.5, 0]], [[1, 1, 1, 1]] * 2, width=6)
+    camera = Camera()
+    with WgpuRenderer() as renderer:
+        renderer.render(*FrameBuilder(W, H).build(camera, [cloud]))
+        large = renderer.render(*FrameBuilder(2 * W, 2 * H).build(camera, [cloud]))
+        large = large.pixels().astype(int)
+    with WgpuRenderer() as renderer:
+        fresh = renderer.render(*FrameBuilder(2 * W, 2 * H).build(camera, [cloud]))
+        np.testing.assert_array_equal(large, fresh.pixels().astype(int))
+
+
 def test_point_clouds_fixed_in_frame_raise():
     cloud = _cloud([[0.0, 0, 0]], [[1, 1, 1, 1]]).fix_in_frame()
     with pytest.raises(CapabilityError), WgpuRenderer() as renderer:
@@ -302,8 +381,8 @@ def test_point_clouds_fixed_in_frame_raise():
 
 
 def test_point_clouds_follow_the_camera():
-    # The quads are made for the frame's camera: a camera that moves (here: zooms)
-    # draws the unchanged cloud anew, with pixel-sized points again.
+    # Points keep their size in pixels: a camera that moves (here: zooms) draws
+    # the unchanged cloud as a fresh renderer does.
     from manim import MovingCamera
 
     cloud = _cloud([[0.0, 0, 0], [1.0, 0.5, 0]], [[1, 1, 1, 1]] * 2, width=6)

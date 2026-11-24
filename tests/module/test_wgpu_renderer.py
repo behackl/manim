@@ -321,6 +321,87 @@ def test_point_clouds_become_one_native_cloud():
     assert made.size == 4
 
 
+def _native_cloud(converter, frame, uid):
+    root, _ = converter.root(*frame)
+    (made,) = [child for child in root.children if child.uid == uid]
+    return made
+
+
+def test_a_moving_point_cloud_sends_only_its_transform():
+    cloud = _cloud(np.random.default_rng(3).uniform(-2, 2, (100, 3)), [[1, 1, 1, 1]])
+    converter = Converter()
+    first = _native_cloud(converter, _frame([cloud]), cloud.uid)
+    cloud.shift(RIGHT).rotate(0.4)
+    moved = _native_cloud(converter, _frame([cloud]), cloud.uid)
+    # The same points (their version), placed by the cloud's matrix.
+    assert moved.version("positions") == first.version("positions")
+    np.testing.assert_allclose(moved.transform, cloud.matrix)
+    np.testing.assert_array_equal(moved.positions, first.positions)
+
+
+def test_a_point_cloud_moved_back_is_drawn_where_it_was_made():
+    points = np.random.default_rng(5).uniform(-2, 2, (200, 3)) * [1, 1, 0]
+    cloud = _cloud(points, [[1, 1, 1, 1]], width=4)
+    fresh = _pixels(WgpuRenderer, [cloud])
+    with WgpuRenderer() as renderer:
+        renderer.render(*_frame([cloud.shift(3 * RIGHT)]))
+        back = renderer.render(*_frame([cloud.shift(3 * LEFT)])).pixels()
+    np.testing.assert_array_equal(back.astype(int), fresh)
+
+
+def test_a_point_cloud_that_only_moves_is_drawn_where_it_is_each_frame():
+    # Only the matrix changes from frame to frame: the native renderer must see
+    # it as a change, not hold the last frame.
+    points = np.random.default_rng(6).uniform(-1, 1, (200, 3)) * [1, 1, 0]
+    cloud = _cloud(points, [[1, 1, 1, 1]], width=4)
+    with WgpuRenderer() as renderer:
+        drawn = []
+        for _ in range(3):
+            drawn.append(renderer.render(*_frame([cloud])).pixels().astype(int))
+            cloud.shift(RIGHT)
+    lit = [np.argwhere(p[..., :3].max(-1) > 128)[:, 1].mean() for p in drawn]
+    assert lit[0] < lit[1] < lit[2]
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        lambda m: m.shift(2 * RIGHT + UP).rotate(0.7),
+        lambda m: m.rotate(1.0, UP).stretch(1.6, 0),
+        lambda m: m.flip(RIGHT).scale(-0.8),
+    ],
+    ids=["shift and turn", "shear", "mirror"],
+)
+def test_a_placed_point_cloud_is_drawn_as_its_world_points(place):
+    points = np.random.default_rng(4).uniform(-2, 2, (400, 3)) * [1, 1, 0]
+    cloud = place(_cloud(points, [[1, 0.5, 0.2, 1]], width=4))
+    twin = cloud.copy()
+    twin.points = np.array(cloud.points)
+    assert not np.array_equal(cloud.matrix, np.identity(4))
+    with WgpuRenderer() as renderer:
+        # Drawn moved after being drawn where it was made, too.
+        renderer.render(*_frame([_cloud(points, [[1, 0.5, 0.2, 1]], width=4)]))
+        placed = renderer.render(*_frame([cloud])).pixels().astype(int)
+    world = _pixels(WgpuRenderer, [twin])
+    assert placed[..., :3].max() > 200
+    # Placed in float32 on the GPU: a square may land a pixel off where its centre
+    # falls on a pixel edge.
+    assert (np.abs(placed - world).max(-1) > 0).mean() < 0.002
+
+
+def test_native_nodes_take_a_transform_or_an_affine_matrix():
+    cloud = native.RPointCloud(positions=np.zeros((1, 3)))
+    shear = np.identity(4)
+    shear[0, 1] = 0.5
+    moved = cloud.with_transform(shear)
+    np.testing.assert_array_equal(moved.transform, shear)
+    assert moved.uid == cloud.uid
+    assert moved.version("positions") == cloud.version("positions")
+    for wrong in (np.ones((4, 4)), np.identity(3), np.full((4, 4), np.nan)):
+        with pytest.raises(ValueError, match="affine"):
+            cloud.with_transform(wrong)
+
+
 def test_native_point_clouds_check_their_values():
     with pytest.raises(ValueError, match="colors"):
         native.RPointCloud(positions=np.zeros((3, 3)), colors=np.ones((2, 4)))

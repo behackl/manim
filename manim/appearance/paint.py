@@ -60,10 +60,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ColorField",
-    "GridId",
     "LinearGradient",
     "Paint",
     "SolidColor",
+    "ValueColors",
     "VertexColors",
     "interpolate_paint",
     "painted",
@@ -416,6 +416,100 @@ class LinearGradient(_StopPaint):
     def __repr__(self) -> str:
         colors = [color.to_hex() for color in self.colors]
         return f"LinearGradient({colors}, direction={self._direction.tolist()})"
+
+
+class ValueColors:
+    """Colours for numbers: colour stops spread evenly over ``domain``, linear
+    between them and clamped outside it. Immutable.
+
+    Not a paint: it colours values (one per point of a :class:`.PointCloud`, say),
+    not an area. ::
+
+        heights = ValueColors([BLUE, WHITE, RED], domain=(-1, 1))
+        heights(np.array([-2.0, 0.0, 0.5]))  # blue, white, half way to red
+
+    Parameters
+    ----------
+    colors
+        Two or more colours.
+    domain
+        The values the first and the last colour stand for.
+    opacities
+        One opacity for all stops, or one per stop.
+    """
+
+    __slots__ = ("_domain", "_rgbas")
+    _rgbas: FloatRGBA_Array
+    _domain: tuple[float, float]
+
+    def __init__(
+        self,
+        colors: Sequence[ParsableManimColor],
+        domain: tuple[float, float] = (0.0, 1.0),
+        opacities: float | Sequence[float] = 1.0,
+    ) -> None:
+        colors = list(colors)
+        if len(colors) < 2:
+            raise ValueError("ValueColors needs two or more colors.")
+        low, high = (float(v) for v in domain)
+        if not (np.isfinite(low) and np.isfinite(high)) or low == high:
+            raise ValueError(f"The domain needs two different finite values: {domain}")
+        rgbs = np.array([ManimColor(c).to_rgb() for c in colors], dtype=float)
+        alphas = np.broadcast_to(np.asarray(opacities, dtype=float), (len(rgbs),))
+        object.__setattr__(
+            self, "_rgbas", _frozen(np.column_stack([rgbs, alphas]), (len(rgbs), 4))
+        )
+        object.__setattr__(self, "_domain", (low, high))
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("ValueColors is immutable.")
+
+    def __copy__(self) -> ValueColors:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> ValueColors:
+        return self
+
+    @property
+    def rgbas(self) -> FloatRGBA_Array:
+        """The stops as RGBA rows (read-only)."""
+        return self._rgbas
+
+    @property
+    def domain(self) -> tuple[float, float]:
+        return self._domain
+
+    def __call__(self, values: Any) -> FloatRGBA_Array:
+        """The RGBA colour of each value, shape ``(n, 4)``."""
+        values = np.asarray(values, dtype=float).reshape(-1)
+        low, high = self._domain
+        stops = len(self._rgbas)
+        t = np.clip((values - low) / (high - low), 0.0, 1.0) * (stops - 1)
+        index = np.minimum(t.astype(int), stops - 2)
+        fraction = (t - index)[:, None]
+        rgbas: FloatRGBA_Array = (
+            self._rgbas[index] * (1 - fraction) + self._rgbas[index + 1] * fraction
+        )
+        return rgbas
+
+    def interpolate(self, other: ValueColors, alpha: float) -> ValueColors:
+        """Between this mapping and ``other`` (stops and domain), at ``alpha``."""
+        if alpha <= 0:
+            return self
+        if alpha >= 1:
+            return other
+        count = max(len(self._rgbas), len(other._rgbas))
+        start, end = _stretched(self._rgbas, count), _stretched(other._rgbas, count)
+        result = ValueColors.__new__(ValueColors)
+        object.__setattr__(result, "_rgbas", _frozen((1 - alpha) * start + alpha * end))
+        low = (1 - alpha) * self._domain[0] + alpha * other._domain[0]
+        high = (1 - alpha) * self._domain[1] + alpha * other._domain[1]
+        object.__setattr__(result, "_domain", (low, high))
+        return result
+
+    def __repr__(self) -> str:
+        colors = [ManimColor(row[:3]).to_hex() for row in self._rgbas]
+        return f"ValueColors({colors}, domain={self._domain})"
 
 
 def _stretched(array: np.ndarray, length: int) -> np.ndarray:

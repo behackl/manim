@@ -29,6 +29,7 @@ from manim.renderer.snapshot import (
     RNode,
     RPaint,
     RPath,
+    RPointCloud,
     RPoints,
     RStroke,
     placed_points,
@@ -114,6 +115,9 @@ class _CairoDrawingContext:
                 self._display_paths(list(group))
             elif payload_type is RPoints:
                 self._display_point_clouds(group)
+            elif payload_type is RPointCloud:
+                for node in group:
+                    self._display_cloud(node)
             elif payload_type is RImage or payload_type is RCameraView:
                 self._display_images(group)
             else:
@@ -327,6 +331,87 @@ class _CairoDrawingContext:
         flattened = pixel_array.reshape((height * width, rgba_len))
         flattened[indices] = int_rgbas
         pixel_array[:, :] = flattened.reshape((height, width, rgba_len))
+
+    def _display_cloud(self, node: RNode) -> None:
+        """A point cloud as Cairo discs or squares, in pixels, one by one (slow).
+        Spheres, splats and blending other than ``"over"`` raise
+        :class:`.CapabilityError`.
+        """
+        cloud: RPointCloud = node.payload  # type: ignore[assignment]
+        look = cloud.look
+        if look.shape not in ("disc", "square") or look.blend != "over" or look.density:
+            raise CapabilityError(
+                "The Cairo renderer draws point clouds as discs or squares blended "
+                f"over what is behind (shape={look.shape!r}, blend={look.blend!r}, "
+                f"density={look.density})."
+            )
+        first, count = cloud.start, cloud.stop - cloud.start
+        if count <= 0 or node.alpha <= 0:
+            return
+        shown = slice(first, first + count)
+        points = placed_points(np.asarray(cloud.points)[shown], node.transform)
+        pixels = self._points_to_subpixel_coords(node, points)
+        settings = self.target.settings
+        if look.size_units == "pixels":
+            sizes = (
+                np.full(len(points), cloud.size)
+                if cloud.sizes is None
+                else np.asarray(cloud.sizes)[shown]
+            )
+            diameters = 1 + (sizes - 1) * self._pixel_scale()
+        else:
+            per_unit = settings.pixel_height / self.camera.frame_height
+            sizes = (
+                np.full(len(points), cloud.size)
+                if cloud.sizes is None
+                else np.asarray(cloud.sizes)[shown]
+            )
+            diameters = sizes * per_unit
+        diameters = np.clip(diameters, look.min_pixels, look.max_pixels)
+        colors = (
+            np.broadcast_to(np.asarray(cloud.color), (len(points), 4))
+            if cloud.colors is None
+            else np.asarray(cloud.colors)[shown]
+        )
+        surface = cairo.ImageSurface.create_for_data(
+            self.target.pixels.data,
+            cairo.FORMAT_ARGB32,
+            settings.pixel_width,
+            settings.pixel_height,
+        )
+        context = cairo.Context(surface)
+        outline = look.outline_width > 0
+        for (x, y), diameter, rgba in zip(pixels, diameters, colors, strict=True):
+            alpha = float(rgba[3]) * node.alpha
+            if alpha <= 0:
+                continue
+            if look.shape == "square":
+                side = max(1.0, float(np.floor(diameter)))
+                left = np.floor(x - side / 2 + 0.5)
+                top = np.floor(y - side / 2 + 0.5)
+                context.rectangle(left, top, side, side)
+            else:
+                context.arc(x, y, diameter / 2, 0, 2 * np.pi)
+            context.set_source_rgba(rgba[2], rgba[1], rgba[0], alpha)
+            if outline:
+                context.fill_preserve()
+                width = look.outline_width * diameter
+                o = look.outline_color
+                context.set_source_rgba(o[2], o[1], o[0], o[3] * node.alpha)
+                context.new_path()
+                context.arc(x, y, diameter / 2 - width / 2, 0, 2 * np.pi)
+                context.set_line_width(width)
+                context.stroke()
+            else:
+                context.fill()
+        surface.flush()
+
+    def _pixel_scale(self) -> float:
+        """Target size over reference size: pixel sizes are meant at the reference."""
+        settings = self.target.settings
+        return (settings.pixel_height + settings.pixel_width) / sum(
+            self.reference_pixel_size
+        )
 
     def _display_images(self, nodes: Iterable[RNode]) -> None:
         for node in nodes:

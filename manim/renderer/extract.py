@@ -23,6 +23,7 @@ from manim.mobject.types.image_mobject import (
     AbstractImageMobject,
     ImageMobjectFromCamera,
 )
+from manim.mobject.types.point_cloud import PointCloud
 from manim.mobject.types.point_cloud_mobject import PMobject
 from manim.mobject.types.vectorized_mobject import VMobject
 from manim.renderer.snapshot import (
@@ -31,12 +32,14 @@ from manim.renderer.snapshot import (
     InScene,
     Payload,
     Placement,
+    PointLook,
     RCameraView,
     RImage,
     RMesh,
     RNode,
     RPaint,
     RPath,
+    RPointCloud,
     RPoints,
     RSolidColor,
     RStroke,
@@ -75,6 +78,15 @@ _PATH_SLOTS: dict[str, tuple[str, ...]] = {
     ),
     "material": ("material",),
     "depth_reference": ("sort_by_depth", "points"),
+}
+
+_CLOUD_SLOTS: dict[str, tuple[str, ...]] = {
+    "geometry": ("local_points",),
+    "transform": ("matrix",),
+    "colors": ("colors", "base_color", "values", "value_colors"),
+    "sizes": ("sizes", "base_size"),
+    "look": ("point_style",),
+    "range": ("shown_first", "shown_count"),
 }
 
 _MESH_SLOTS: dict[str, tuple[str, ...]] = {
@@ -252,7 +264,9 @@ def snapshot(mobject: Mobject) -> RNode | None:
     versions: dict[str, int] = mobject.__dict__.get("_field_versions", {})
     placement = placement_of(mobject)
     transform = None
-    if isinstance(payload, (RMesh, RPoints)) and isinstance(mobject, _MatrixPlaced):
+    if isinstance(payload, (RMesh, RPoints, RPointCloud)) and isinstance(
+        mobject, _MatrixPlaced
+    ):
         # Meshes and point clouds are placed by a matrix.
         matrix = mobject.matrix
         # The identity, also when moves composed to it: no transform.
@@ -266,6 +280,7 @@ def snapshot(mobject: Mobject) -> RNode | None:
         payload=payload,
         placement=placement,
         transform=transform,
+        alpha=float(mobject.opacity) if isinstance(mobject, PointCloud) else 1.0,
     )
 
 
@@ -332,6 +347,32 @@ def _payload(mobject: Mobject) -> tuple[Payload | None, dict[str, tuple[str, ...
             mobject.stroke_rgbas,
             mobject.stroke_width,
         ), _MESH_SLOTS
+    if isinstance(mobject, PointCloud):
+        style = mobject.point_style
+        first, count = mobject.shown_range()
+        return RPointCloud(
+            points=mobject.local_points,
+            colors=mobject._drawn_colors(),
+            color=tuple(float(c) for c in mobject.base_color),
+            sizes=mobject.sizes if len(mobject.sizes) else None,
+            size=float(mobject.base_size),
+            look=PointLook(
+                shape=style.shape,
+                size_units=style.size_units,
+                min_pixels=style.min_pixels,
+                max_pixels=style.max_pixels,
+                blend=style.blend,
+                density=style.density,
+                density_ramp=style.density_colors,
+                density_scale=style.density_scale,
+                density_max=style.density_max,
+                outline_width=style.outline_width,
+                outline_color=style.outline_color,
+                glow=style.glow,
+            ),
+            start=first,
+            stop=first + count,
+        ), _CLOUD_SLOTS
     if isinstance(mobject, PMobject):
         return RPoints(mobject.local_points, mobject.rgbas, mobject.stroke_width), {
             "geometry": ("local_points",),

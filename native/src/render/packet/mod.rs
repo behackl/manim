@@ -54,22 +54,34 @@ pub struct MeshPacket {
     pub shadows: ShadowViews,
 }
 
+/// Which pipeline draws a run of vector draws: the general one (shapes,
+/// curves, and point clouds where they need its tests), or the lean one of
+/// point clouds (vector.wgsl's `vs_points`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum VectorPipeline {
+    Shapes,
+    Points,
+}
+
+/// Where one run of a draw list is drawn from: its page and pipeline.
+pub type RunKey = (usize, VectorPipeline);
+
 /// One draw list: its indirect draws, and the runs of consecutive draws
-/// on one page, `(page, count)`, in order.
+/// with one page and pipeline, `((page, pipeline), count)`, in order.
 #[derive(Default)]
 pub struct DrawList {
     pub bytes: Vec<u8>,
-    pub runs: Vec<(usize, u32)>,
+    pub runs: Vec<(RunKey, u32)>,
 }
 
 impl DrawList {
-    pub fn new(draws: impl IntoIterator<Item = (DrawIndirect, usize)>) -> DrawList {
+    pub fn new(draws: impl IntoIterator<Item = (DrawIndirect, RunKey)>) -> DrawList {
         let mut list = DrawList::default();
-        for (args, page) in draws {
+        for (args, key) in draws {
             list.bytes.extend_from_slice(bytemuck::bytes_of(&args));
             match list.runs.last_mut() {
-                Some((last, count)) if *last == page => *count += 1,
-                _ => list.runs.push((page, 1)),
+                Some((last, count)) if *last == key => *count += 1,
+                _ => list.runs.push((key, 1)),
             }
         }
         list

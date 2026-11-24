@@ -53,6 +53,15 @@ def _draw(name, mobjects, camera=None, lights=()):
         return renderer.render(*frame).pixels().astype(int)
 
 
+def _assert_drawn_alike(a, b):
+    """The shader places meshes in float32, the world-point twin is placed in
+    float64: a few pixels may differ by 1/255, nothing more.
+    """
+    difference = np.abs(a - b).max(axis=-1)
+    assert difference.max() <= 1, difference.max()
+    assert (difference > 0).sum() <= 0.001 * difference.size
+
+
 def _world_twin(mesh):
     """The same mesh with its placed points as its own (no transform)."""
     twin = mesh.copy()
@@ -78,7 +87,7 @@ def test_a_placed_mesh_is_drawn_as_its_world_points(renderer, place):
     lights = [PointLight([0, -6, 6])]
     placed = _draw(renderer, [mesh], lights=lights)
     world = _draw(renderer, [_world_twin(mesh)], lights=lights)
-    np.testing.assert_array_equal(placed, world)
+    _assert_drawn_alike(placed, world)
     assert placed[..., :3].any()
 
 
@@ -99,7 +108,7 @@ def test_placed_meshes_with_a_fixed_orientation_are_drawn_as_their_world_points(
             camera.set_theta(20 * DEGREES)
         drawn = warm.render(*builder.build(camera, [mesh])).pixels().astype(int)
     world = _draw(renderer, [_world_twin(oriented())], camera)
-    np.testing.assert_array_equal(drawn, world)
+    _assert_drawn_alike(drawn, world)
 
 
 @RENDERERS
@@ -114,7 +123,7 @@ def test_meshes_moved_after_being_drawn_are_drawn_where_they_are(renderer):
         moved = warm.render(
             *builder.build(camera, [sphere], lights, ambient_light=0.2)
         ).pixels()
-    np.testing.assert_array_equal(
+    _assert_drawn_alike(
         moved.astype(int), _draw(renderer, [_world_twin(sphere)], camera, lights)
     )
 
@@ -171,6 +180,100 @@ def test_meshes_in_groups_are_drawn_as_their_world_points():
     group = VGroup(Sphere(radius=0.5, resolution=(8, 6)), Cone(resolution=(6, 6)))
     group.arrange(RIGHT).rotate(0.6, UP).scale(0.8)
     for renderer in ("cairo", "opengl"):
-        np.testing.assert_array_equal(
+        _assert_drawn_alike(
             _draw(renderer, [group]), _draw(renderer, [_world_twin(group)])
         )
+
+
+@pytest.mark.parametrize("place", PLACEMENTS.values(), ids=PLACEMENTS.keys())
+def test_opengl_placing_meshes_on_the_cpu_gives_the_world_points_exactly(
+    place, monkeypatch
+):
+    from manim.renderer.opengl._drawing import SnapshotDrawing
+
+    monkeypatch.setattr(SnapshotDrawing, "place_meshes_on_cpu", True)
+    mesh = place(Sphere(radius=0.8, resolution=(12, 8)))
+    lights = [PointLight([0, -6, 6])]
+    np.testing.assert_array_equal(
+        _draw("opengl", [mesh], lights=lights),
+        _draw("opengl", [_world_twin(mesh)], lights=lights),
+    )
+
+
+def test_opengl_keeps_the_buffers_of_a_moving_mesh():
+    from manim.renderer.opengl.renderer import OpenGLRenderer
+
+    sphere = Sphere(radius=0.8, resolution=(12, 8))
+    camera = _camera()
+    with closing(OpenGLRenderer()) as renderer:
+        builder = FrameBuilder(W, H)
+        for _ in range(4):
+            renderer.render(*builder.build(camera, [sphere]))
+            sphere.rotate(0.3, UP).shift(0.1 * RIGHT)
+        assert renderer._snapshot_drawing._meshes.made == 1
+
+
+def test_opengl_places_flattened_meshes_on_the_cpu():
+    # A placement that maps the mesh onto a plane has no normals to turn.
+    flat = Sphere(radius=0.8, resolution=(12, 8)).stretch(0, 2).rotate(0.6, RIGHT)
+    lights = [PointLight([0, -6, 6])]
+    _assert_drawn_alike(
+        _draw("opengl", [flat], lights=lights),
+        _draw("opengl", [_world_twin(flat)], lights=lights),
+    )
+
+
+@pytest.mark.parametrize("turn", [False, True], ids=["still", "camera turned"])
+def test_opengl_places_fixed_orientation_meshes_alike_in_the_shader_and_on_the_cpu(
+    turn, monkeypatch
+):
+    from manim.renderer.opengl._drawing import SnapshotDrawing
+    from manim.renderer.opengl.renderer import OpenGLRenderer
+
+    def frame(on_cpu):
+        monkeypatch.setattr(SnapshotDrawing, "place_meshes_on_cpu", on_cpu)
+        cone = Cone(resolution=(8, 6)).shift(2 * RIGHT).rotate(0.9).fix_orientation()
+        camera = _camera()
+        with closing(OpenGLRenderer()) as renderer:
+            builder = FrameBuilder(W, H)
+            renderer.render(*builder.build(camera, [cone]))
+            if turn:
+                camera.set_theta(20 * DEGREES)
+            return renderer.render(*builder.build(camera, [cone])).pixels().astype(int)
+
+    shader, cpu = frame(False), frame(True)
+    _assert_drawn_alike(shader, cpu)
+    assert shader[..., :3].any()
+
+
+def test_opengl_on_the_cpu_draws_a_moving_mesh_where_it_is(monkeypatch):
+    from manim.renderer.opengl._drawing import SnapshotDrawing
+    from manim.renderer.opengl.renderer import OpenGLRenderer
+
+    monkeypatch.setattr(SnapshotDrawing, "place_meshes_on_cpu", True)
+    sphere = Sphere(radius=0.8, resolution=(12, 8))
+    camera = _camera()
+    with closing(OpenGLRenderer()) as renderer:
+        builder = FrameBuilder(W, H)
+        renderer.render(*builder.build(camera, [sphere]))
+        sphere.shift(LEFT).rotate(0.5, UP)
+        moved = renderer.render(*builder.build(camera, [sphere])).pixels()
+        # Placed on the CPU, a moved mesh gets new buffers.
+        assert renderer._snapshot_drawing._meshes.made == 2
+    np.testing.assert_array_equal(
+        moved.astype(int), _draw("opengl", [_world_twin(sphere)], camera)
+    )
+
+
+def test_local_normals_without_a_direction_are_zero_for_the_shader():
+    from manim.mobject.three_d.mesh import MeshMobject
+    from manim.renderer.extract import snapshot
+    from manim.renderer.opengl._drawing import _NormalCache
+
+    # A triangle without area: its corners have no normal.
+    flat = MeshMobject(
+        points=np.array([[0.0, 0, 0], [1, 0, 0], [2, 0, 0]]),
+        triangles=np.array([[0, 1, 2]]),
+    ).rotate(0.7, RIGHT)
+    node = snapshot(flat)
+    np.testing.assert_array_equal(_NormalCache().local(node, node.payload), 0)

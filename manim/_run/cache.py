@@ -20,7 +20,7 @@ _CLOCK_VERSION = "sample-v3"
 """Part of every cache key. Change it when a play could give different frames
 from the same scene state, so that older cached movies are not reused."""
 
-_DRAWING_VERSION = 3
+_DRAWING_VERSION = 4
 """Part of every cache key. Increase it when unchanged scenes are drawn differently,
 so that the cache from before does not get reused."""
 

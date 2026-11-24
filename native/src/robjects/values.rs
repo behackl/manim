@@ -61,29 +61,44 @@ impl Points {
     }
 }
 
-/// A point cloud: square points `size` pixels wide, whatever the distance
-/// (as OpenGL draws points), at `positions` in the node's local space.
-/// `colors` (sRGB and straight alpha) holds one color for every point, or
-/// one per point.
+/// The data of a point cloud: `positions` in the node's local space,
+/// `colors` (sRGB and straight alpha) and `sizes` (diameters, in the units
+/// of the node's `PointLook`), each one for every point or one per point.
+/// How the points look is the node's (`Kind::Points`), not the data's: a
+/// look that animates keeps the data.
 pub struct PointCloud {
     pub version: u64,
     pub positions: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 4]>,
-    pub size: f32,
+    pub sizes: Vec<f32>,
     /// `bounds()`, computed on first use: a cloud that moves (its node's
     /// transform changes) is boxed anew every frame, its points never.
     bounds: OnceLock<Option<(DVec3, DVec3)>>,
 }
 
 impl PointCloud {
-    pub fn new(positions: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, size: f32) -> PointCloud {
+    pub fn new(positions: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, sizes: Vec<f32>) -> PointCloud {
         PointCloud {
             version: next_version(),
             positions,
             colors,
-            size,
+            sizes,
             bounds: OnceLock::new(),
         }
+    }
+
+    /// Point `index`'s size.
+    pub fn size(&self, index: usize) -> f32 {
+        match self.sizes.len() {
+            0 => 1.0,
+            1 => self.sizes[0],
+            _ => self.sizes[index],
+        }
+    }
+
+    /// The largest size (how far points reach past the box of their centers).
+    pub fn largest_size(&self) -> f32 {
+        self.sizes.iter().copied().fold(0.0, f32::max)
     }
 
     pub fn count(&self) -> usize {

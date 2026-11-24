@@ -6,14 +6,17 @@
 //! lit         multisampled HDR target of the lighting pass (and of the
 //!             translucent meshes over it), resolved, with a stencil
 //!             marking the pixels on edges
-//! vector      multisampled premultiplied RGBA of 2D shapes and curves,
-//!             depth-tested against the G-buffer depth, resolved
+//! vector      multisampled premultiplied RGBA (half floats) of 2D shapes,
+//!             curves and point clouds, depth-tested against the G-buffer
+//!             depth, resolved
 //! ```
 //!
 //! The resolved `lit` and `vector` textures are the renderer's output; the
 //! composer combines them into an image.
 
-use crate::gpu::device::{COLOR_FORMAT, DEPTH_FORMAT, EDGE_FORMAT, GBUFFER_FORMATS, HDR_FORMAT};
+use crate::gpu::device::{
+    COLOR_FORMAT, DEPTH_FORMAT, EDGE_FORMAT, GBUFFER_FORMATS, HDR_FORMAT, VECTOR_FORMAT,
+};
 
 pub struct RenderTargets {
     pub width: u32,
@@ -104,7 +107,7 @@ impl RenderTargets {
         // Resolved outputs, read by the composer.
         let output = ATTACHMENT | SAMPLED | wgpu::TextureUsages::COPY_SRC;
         let lit = texture("lit", HDR_FORMAT, 1, output, 1);
-        let vector = texture("vector", COLOR_FORMAT, 1, output, 1);
+        let vector = texture("vector", VECTOR_FORMAT, 1, output, 1);
 
         // One layer per clip scope, sampled by clipped content. Mask passes
         // cannot render into it while it is bound for sampling, so they
@@ -142,7 +145,7 @@ impl RenderTargets {
             vector,
             lit_msaa: msaa("lit msaa", HDR_FORMAT),
             edges: msaa("edges", EDGE_FORMAT),
-            vector_msaa: msaa("vector msaa", COLOR_FORMAT),
+            vector_msaa: msaa("vector msaa", VECTOR_FORMAT),
             mask_scratch_view: view(&mask_scratch),
             mask_layers,
             mask_layers_view,

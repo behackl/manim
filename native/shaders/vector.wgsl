@@ -412,8 +412,18 @@ const POINT_CORNERS = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
 );
 
+/// A point of a clipped cloud (the general pipeline, for its mask lookup):
+/// a square of the point's size in pixels, whatever its look (clipped clouds
+/// are rare; their shapes are drawn by the lean pipeline only).
 fn point_vertex(object: Object, first_point: u32, vertex_index: u32) -> VertexOutput {
-    let point = stroke_points[first_point + vertex_index / 6u];
+    let look = point_look(first_point);
+    var point = stroke_points[first_point + 2u + vertex_index / 6u];
+    if look.in_pixels {
+        point.width = max(1.0, floor(1.0 + (point.width - 1.0) * look.pixel_scale));
+    } else {
+        let at = project((object.model * vec4<f32>(point.position, 1.0)).xyz);
+        point.width = max(1.0, floor(point.width / (2.0 * at.w * frame.viewport.w / frame.projection[1][1])));
+    }
     var out: VertexOutput;
     out.view = NO_VIEW;
     out.picture = vec2<f32>(0.0);
@@ -439,14 +449,54 @@ fn point_vertex(object: Object, first_point: u32, vertex_index: u32) -> VertexOu
 }
 
 // The lean point pipeline: unclipped point clouds, which need none of the
-// general pipeline's per-fragment work. The square faces the camera, so its
-// depth is the same at every corner and the layer bias is a constant: set in
-// the vertex shader, which keeps the depth test early (no frag_depth). The
-// color is the point's, premultiplied, the same at every corner.
+// general pipeline's per-fragment work. A point is a quad facing the
+// camera, so its depth is the same at every corner and the layer bias is a
+// constant: set in the vertex shader, which keeps the depth test early (no
+// frag_depth). The cloud's look comes first in its point records (two
+// records, see pack/vectors.rs `look_records`), its points after.
+
+struct PointLook {
+    shape: u32,                 // 0 disc, 1 square, 2 sphere, 3 gaussian
+    in_pixels: bool,            // sizes in pixels at the reference size
+    pixel_scale: f32,           // the frame's size over the reference size
+    min_pixels: f32,
+    max_pixels: f32,
+    outline_width: f32,         // fraction of the diameter
+    glow: f32,                  // halo reach, fraction of the diameter
+    blend: u32,                 // 0 over, 1 add, 2 max
+    outline_color: vec4<f32>,
+};
+
+fn point_look(first: u32) -> PointLook {
+    let a = stroke_points[first];
+    let b = stroke_points[first + 1u];
+    var look: PointLook;
+    look.shape = u32(a.position.x);
+    look.in_pixels = a.position.y > 0.5;
+    look.pixel_scale = a.position.z;
+    look.min_pixels = a.width;
+    look.max_pixels = a.color.x;
+    look.outline_width = a.color.y;
+    look.glow = a.color.z;
+    look.blend = u32(a.color.w);
+    look.outline_color = b.color;
+    return look;
+}
+
+const SHAPE_SQUARE: u32 = 1u;
+const SHAPE_SPHERE: u32 = 2u;
+const SHAPE_GAUSSIAN: u32 = 3u;
+const BLEND_OVER: u32 = 0u;
 
 struct PointOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) @interpolate(flat) color: vec4<f32>,
+    // Across the point, -1..1 at its edge (more with a glow or a splat).
+    @location(1) uv: vec2<f32>,
+    // shape, diameter in pixels, outline width, glow
+    @location(2) @interpolate(flat) look: vec4<f32>,
+    @location(3) @interpolate(flat) outline: vec4<f32>,
+    @location(4) @interpolate(flat) blend: u32,
 };
 
 @vertex
@@ -456,26 +506,107 @@ fn vs_points(
 ) -> PointOutput {
     let instance = instances[instance_index];
     let object = objects[instance.object];
-    let point = stroke_points[instance.curve + vertex_index / 6u];
+    let look = point_look(instance.curve);
+    let point = stroke_points[instance.curve + 2u + vertex_index / 6u];
     var out: PointOutput;
-    out.color = premultiplied(faded(point.color, object));
+    out.color = faded(point.color, object);
+    out.blend = look.blend;
     let center = project((object.model * vec4<f32>(point.position, 1.0)).xyz);
     if center.w <= 0.0 || out.color.a <= 0.0 {
         out.clip_position = CULLED;
         return out;
     }
     let size = frame.viewport.xy;
-    let pixel = (center.xy / center.w * 0.5 + 0.5) * size;
-    let half = 0.5 * point.width;
-    let corner = round(pixel - half) + half + POINT_CORNERS[vertex_index % 6u] * half;
+    var pixels: f32;
+    if look.in_pixels {
+        pixels = 1.0 + (point.width - 1.0) * look.pixel_scale;
+    } else {
+        // A diameter in the cloud's units (scaled with it, as manim's
+        // size_scale: the cube root of the volume its matrix scales by), at
+        // the point's depth, as pixel_size() does.
+        let linear = mat3x3<f32>(object.model[0].xyz, object.model[1].xyz, object.model[2].xyz);
+        var scale = pow(abs(determinant(linear)), 1.0 / 3.0);
+        if scale < 1e-4 {
+            scale = max(length(linear[0]), max(length(linear[1]), length(linear[2])));
+        }
+        pixels = point.width * scale / (2.0 * center.w * frame.viewport.w / frame.projection[1][1]);
+    }
+    pixels = clamp(pixels, look.min_pixels, look.max_pixels);
+    var pixel = (center.xy / center.w * 0.5 + 0.5) * size;
+    var reach: f32;
+    if look.shape == SHAPE_SQUARE {
+        pixels = max(1.0, floor(pixels));
+        pixel = round(pixel - 0.5 * pixels) + 0.5 * pixels;
+        reach = 0.5 * pixels;
+    } else {
+        // Half a pixel more for the antialiased edge (the coverage ramp is one
+        // pixel wide, centred on the edge); splats and glows reach further. The
+        // quad is no larger than it must be: small points are most of a
+        // cloud's cost, and their quads are mostly margin.
+        var pad = 2.0 * look.glow;
+        if look.shape == SHAPE_GAUSSIAN {
+            pad += 0.6;
+        }
+        reach = 0.5 * pixels * (1.0 + pad) + 0.5;
+    }
+    let corner = POINT_CORNERS[vertex_index % 6u];
     let depth = layered_depth(center.z / center.w, object.layer, 0.0);
-    out.clip_position = vec4<f32>(corner / size * 2.0 - 1.0, depth, 1.0);
+    out.clip_position = vec4<f32>((pixel + corner * reach) / size * 2.0 - 1.0, depth, 1.0);
+    out.uv = corner * reach / (0.5 * pixels);
+    out.look = vec4<f32>(f32(look.shape), pixels, look.outline_width, look.glow);
+    out.outline = look.outline_color;
     return out;
+}
+
+/// The point's straight-alpha color at this fragment, as its look says
+/// (the same shapes as the OpenGL point_sprite shader).
+fn point_color(in: PointOutput) -> vec4<f32> {
+    let shape = u32(in.look.x);
+    let r = length(in.uv);
+    let aa = 2.0 / max(in.look.y, 1e-3);
+    var color = in.color;
+    var coverage = 1.0;
+    if shape == SHAPE_GAUSSIAN {
+        coverage = exp(-2.0 * r * r);
+    } else if shape != SHAPE_SQUARE {
+        coverage = clamp((1.0 - r) / aa + 0.5, 0.0, 1.0);
+        if shape == SHAPE_SPHERE && r < 1.0 {
+            let n = vec3<f32>(in.uv, sqrt(max(0.0, 1.0 - r * r)));
+            let l = normalize(vec3<f32>(-0.5, 0.6, 0.8));
+            let diffuse = max(dot(n, l), 0.0);
+            let spec = pow(max(dot(reflect(-l, n), vec3<f32>(0.0, 0.0, 1.0)), 0.0), 24.0);
+            color = vec4<f32>(color.rgb * (0.25 + 0.75 * diffuse) + vec3<f32>(0.35 * spec), color.a);
+        }
+        if in.look.z > 0.0 {
+            let inner = 1.0 - 2.0 * in.look.z;
+            let ring = clamp((r - inner) / aa + 0.5, 0.0, 1.0);
+            color = mix(color, in.outline, ring);
+        }
+    }
+    var alpha = color.a * coverage;
+    let glow = in.look.w;
+    if glow > 0.0 && (shape == 0u || shape == SHAPE_SPHERE) {
+        let halo = exp(-3.0 * pow(max(r - 1.0, 0.0) / (2.0 * glow), 2.0));
+        let outside = 1.0 - coverage;
+        color = vec4<f32>(mix(color.rgb, in.color.rgb, outside), color.a);
+        alpha += in.color.a * 0.55 * halo * outside;
+    }
+    return vec4<f32>(color.rgb, alpha);
+}
+
+fn point_fragment(in: PointOutput) -> vec4<f32> {
+    let color = point_color(in);
+    if color.a <= 0.002 {
+        discard;
+    }
+    // Premultiplied: "over" blends with it as the vector layer does, "add"
+    // and "max" add or compare premultiplied colors.
+    return premultiplied(vec4<f32>(color.rgb, min(color.a, 1.0)));
 }
 
 @fragment
 fn fs_points(in: PointOutput) -> @location(0) vec4<f32> {
-    return in.color;
+    return point_fragment(in);
 }
 
 // Over meshes: each sample is tested against the meshes' depth, as fs_main
@@ -485,7 +616,7 @@ fn fs_points_over_meshes(in: PointOutput, @builtin(sample_index) sample: u32) ->
     if hidden_by_meshes(in.clip_position, sample, 0.0) {
         discard;
     }
-    return in.color;
+    return point_fragment(in);
 }
 
 // ---------------------------------------------------------------------------

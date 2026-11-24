@@ -27,7 +27,7 @@ use std::sync::Arc;
 use crate::render::packet::records::{
     DrawIndexed, DrawIndirect, Frame, Light, Material, MeshObject, ShadowView,
 };
-use crate::robjects::{SurfaceShader, Texture};
+use crate::robjects::{PointBlend, SurfaceShader, Texture};
 
 /// Clip index of something not inside any clipping group (as
 /// `flat::NO_CLIP`, repeated so the drawer does not depend on flat/).
@@ -60,7 +60,11 @@ pub struct MeshPacket {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum VectorPipeline {
     Shapes,
-    Points,
+    /// How the points blend, and whether they write depth (spheres).
+    Points {
+        blend: PointBlend,
+        depth: bool,
+    },
 }
 
 /// Where one run of a draw list is drawn from: its page and pipeline.

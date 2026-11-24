@@ -48,6 +48,7 @@ from manim.renderer.snapshot import (
     RLinearGradient,
     RMesh,
     RPath,
+    RPointCloud,
     RPoints,
     RSolid,
     placed_points,
@@ -298,6 +299,8 @@ class Converter:
 
     def _of(self, node: RNode) -> tuple[list[Any], tuple[float, float] | None]:
         key = _key(node)
+        if isinstance(node.payload, RPointCloud):
+            return self._cloud(node), None
         if isinstance(node.payload, RPoints):
             return self._points(node), None
         lit = _lit(node, *self._lighting)
@@ -346,6 +349,81 @@ class Converter:
             cloud = cloud.with_transform(np.asarray(node.transform, dtype=float))
         self._current[node.uid] = (key, [cloud], None)
         return [cloud]
+
+    def _cloud(self, node: RNode) -> list[Any]:
+        """A :class:`.PointCloud` as a native one. Its data (points, colours,
+        sizes) is sent when it changes; a new look, opacity, shown range or
+        placement makes a node sharing the data sent before.
+        """
+        if node.placement is not None:
+            raise CapabilityError(
+                "The wgpu renderer cannot draw mobjects fixed in frame or in "
+                "orientation."
+            )
+        cloud = node.payload
+        assert isinstance(cloud, RPointCloud)
+        if cloud.look.density:
+            raise CapabilityError(
+                "The wgpu renderer does not draw density point clouds yet."
+            )
+        config = self._point_config
+        pixel_scale = (config.pixel_width + config.pixel_height) / sum(
+            config.reference_pixel_size
+        )
+        versions = node.versions
+        data_key = (
+            versions.get("geometry"),
+            versions.get("colors"),
+            versions.get("sizes"),
+        )
+        key = (
+            data_key,
+            versions.get("look"),
+            versions.get("range"),
+            versions.get("transform"),
+            node.alpha,
+            pixel_scale,
+        )
+        entry = self._previous.get(node.uid) or self._current.get(node.uid)
+        if entry is not None and entry[0] == key:
+            self._current[node.uid] = entry
+            return entry[1]
+        shared = entry[1][0] if entry is not None and entry[0][0] == data_key else None
+        look = cloud.look
+        made = native.RPointCloud(
+            np.eye(4) if node.transform is None else np.asarray(node.transform, float),
+            alpha=float(node.alpha),
+            uid=node.uid,
+            share=shared,
+            positions=None if shared is not None else _f32(cloud.points),
+            colors=(
+                None
+                if shared is not None
+                else _f32(cloud.color if cloud.colors is None else cloud.colors)
+            ),
+            sizes=(
+                None
+                if shared is not None
+                else _f32(cloud.size if cloud.sizes is None else cloud.sizes)
+            ),
+            shape=look.shape,
+            size_units=look.size_units,
+            pixel_scale=pixel_scale,
+            min_pixels=look.min_pixels,
+            max_pixels=look.max_pixels,
+            blend=look.blend,
+            outline_width=look.outline_width,
+            outline_color=_f32(look.outline_color),
+            glow=look.glow,
+            start=cloud.start,
+            stop=cloud.stop,
+        )
+        self._current[node.uid] = (key, [made], None)
+        return [made]
+
+
+def _f32(values: Any) -> np.ndarray:
+    return np.ascontiguousarray(values, dtype=np.float32)
 
 
 def _key(node: RNode) -> Any:
@@ -716,7 +794,14 @@ def _points_node(uid: int, cloud: RPoints, size: float) -> Any:
         rgbas = np.resize(rgbas, (len(points), 4))
     if len(rgbas) > 1 and (rgbas == rgbas[0]).all():
         rgbas = rgbas[:1]
-    return native.RPointCloud(uid=uid, positions=points, colors=rgbas, size=size)
+    return native.RPointCloud(
+        uid=uid,
+        positions=points,
+        colors=rgbas,
+        sizes=np.float32(size),
+        shape="square",
+        size_units="pixels",
+    )
 
 
 # -- camera views -----------------------------------------------------------------

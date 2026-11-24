@@ -23,6 +23,7 @@ use crate::render::draw::uploads::Records;
 use crate::render::draw::{write_records, Pictures};
 use crate::render::packet::records::Frame;
 use crate::render::packet::{DrawList, ShadowDraws, VectorPipeline};
+use crate::robjects::PointBlend;
 
 /// Bytes of one indirect draw (`DrawIndirectArgs`).
 const DRAW_SIZE: u64 = 16;
@@ -50,9 +51,15 @@ enum Role {
     Opaque(Meshes),
     /// Frame pass with blending, drawn back to front after the opaque list.
     Transparent(Meshes),
-    /// Point clouds in the frame pass (`vs_points`, `fs_points`): `blend`
-    /// for the transparent list.
-    Points { meshes: Meshes, blend: bool },
+    /// Point clouds in the frame pass (`vs_points`, `fs_points`): `list`
+    /// says which list (opaque draws do not blend), `blend` how the points
+    /// blend, `depth` whether they write depth (spheres).
+    Points {
+        meshes: Meshes,
+        transparent: bool,
+        blend: PointBlend,
+        depth: bool,
+    },
     /// Clip mask pass: blending, no depth buffer.
     Mask,
     /// Shadow map pass: depth only, seen from a light.
@@ -438,14 +445,20 @@ impl VectorGeometry {
         let mut bound = None;
         for run in runs.iter().filter(|run| run.count > 0) {
             let run_role = match (run.pipeline, role) {
-                (VectorPipeline::Points, Role::Opaque(meshes)) => Role::Points {
+                (VectorPipeline::Points { blend, depth }, Role::Opaque(meshes)) => Role::Points {
                     meshes,
-                    blend: false,
+                    transparent: false,
+                    blend,
+                    depth,
                 },
-                (VectorPipeline::Points, Role::Transparent(meshes)) => Role::Points {
-                    meshes,
-                    blend: true,
-                },
+                (VectorPipeline::Points { blend, depth }, Role::Transparent(meshes)) => {
+                    Role::Points {
+                        meshes,
+                        transparent: true,
+                        blend,
+                        depth,
+                    }
+                }
                 _ => role,
             };
             if pipeline != Some(run_role) {
@@ -496,10 +509,19 @@ impl VectorGeometry {
             // translucent stroke crosses itself or its joints overlap, it
             // blends over itself and shows darker or brighter there
             // (native/docs/stroke_aa.md).
-            Role::Points { meshes, blend } => (
+            Role::Points {
+                meshes,
+                transparent,
+                blend,
+                depth,
+            } => (
+                // Points write depth only where they hide what is behind them
+                // (spheres, opaque squares): within a cloud, other points
+                // blend in index order; later shapes still test against them
+                // through their own layer.
                 Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(depth || !transparent),
                     depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: Default::default(),
                     bias: Default::default(),
@@ -508,7 +530,7 @@ impl VectorGeometry {
                     Meshes::Shown => "fs_points_over_meshes",
                     Meshes::None => "fs_points",
                 },
-                vec![Some(color_target(blend))],
+                vec![Some(point_target(transparent, blend))],
             ),
             Role::Opaque(meshes) | Role::Transparent(meshes) => (
                 Some(wgpu::DepthStencilState {
@@ -738,6 +760,36 @@ impl VectorGeometry {
             layout: self.layout.as_ref().unwrap(),
             entries: &entries,
         })
+    }
+}
+
+/// The color target of points: opaque draws replace, translucent ones blend
+/// "over" (premultiplied), add or take the maximum.
+fn point_target(transparent: bool, blend: PointBlend) -> wgpu::ColorTargetState {
+    let state = match (transparent, blend) {
+        (false, _) => None,
+        (true, PointBlend::Over) => Some(ALPHA_BLEND),
+        (true, PointBlend::Add) => Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        }),
+        (true, PointBlend::Max) => Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        }),
+    };
+    wgpu::ColorTargetState {
+        format: COLOR_FORMAT,
+        blend: state,
+        write_mask: wgpu::ColorWrites::ALL,
     }
 }
 

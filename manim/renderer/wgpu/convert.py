@@ -15,7 +15,8 @@ native point lights in the same units, and its ambient light the native
 ambient light (no default lights: without lights, nothing is shaded).
 
 Point clouds become native point clouds: unlit squares of whole pixels, drawn
-with the shapes in painter's order.
+with the shapes in painter's order. A cloud's points are sent once; moving it
+sends only its transform (:attr:`.RNode.transform`).
 
 What the native renderer cannot draw yet raises :class:`.CapabilityError`:
 images, camera background images, colour fields, colors that vary across a mesh
@@ -298,21 +299,7 @@ class Converter:
     def _of(self, node: RNode) -> tuple[list[Any], tuple[float, float] | None]:
         key = _key(node)
         if isinstance(node.payload, RPoints):
-            # Point clouds are squares of whole pixels; their size is the frame's.
-            size = _point_size(node.payload.stroke_width, self._point_config)
-            key = (key, size)
-            entry = self._previous.get(node.uid) or self._current.get(node.uid)
-            if entry is not None and entry[0] == key:
-                self._current[node.uid] = entry
-                return entry[1], entry[2]
-            if node.placement is not None:
-                raise CapabilityError(
-                    "The wgpu renderer cannot draw mobjects fixed in frame or in "
-                    "orientation."
-                )
-            made = [_points_node(node.uid, node.payload, size)]
-            self._current[node.uid] = (key, made, None)
-            return made, None
+            return self._points(node), None
         lit = _lit(node, *self._lighting)
         if lit is not None:
             # Lit paths depend on the lights and the camera, not only on the node.
@@ -324,6 +311,41 @@ class Converter:
         made, view_frame = _nodes(node, self._styles, lit, self._accumulators)
         self._current[node.uid] = (key, made, view_frame)
         return made, view_frame
+
+    def _points(self, node: RNode) -> list[Any]:
+        """A point cloud as a native one, made from its local points once and
+        placed by the node's transform: a moving cloud sends only its transform.
+        """
+        if node.placement is not None:
+            raise CapabilityError(
+                "The wgpu renderer cannot draw mobjects fixed in frame or in "
+                "orientation."
+            )
+        payload = node.payload
+        assert isinstance(payload, RPoints)
+        # Squares of whole pixels: their size is the frame's.
+        size = _point_size(payload.stroke_width, self._point_config)
+        versions = node.versions
+        cloud_key = (
+            versions.get("geometry"),
+            versions.get("colors"),
+            size,
+        )
+        key = (cloud_key, versions.get("transform"))
+        entry = self._previous.get(node.uid) or self._current.get(node.uid)
+        if entry is not None and entry[0] == key:
+            self._current[node.uid] = entry
+            return entry[1]
+        cloud = entry[1][0] if entry is not None and entry[0][0] == cloud_key else None
+        if cloud is None:
+            cloud = _points_node(node.uid, payload, size)
+        elif node.transform is None:
+            # Its kept values, placed back where they were made.
+            cloud = cloud.with_transform(Transform())
+        if node.transform is not None:
+            cloud = cloud.with_transform(np.asarray(node.transform, dtype=float))
+        self._current[node.uid] = (key, [cloud], None)
+        return [cloud]
 
 
 def _key(node: RNode) -> Any:

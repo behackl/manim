@@ -8,7 +8,7 @@ the same (:class:`Converter`): an unchanged mobject gives the very same native
 objects, which the native resolver skips (it compares them by identity).
 
 Paints (:mod:`manim.paint`) become native fills and strokes: one colour, or a
-gradient's stops spread over the path's points. Lit paths (:class:`.Pbr`) are
+gradient's stops spread over the path's points. Lit paths (:class:`.PbrMaterial`) are
 drawn in the one colour the other renderers give them (:func:`.lit_color`).
 Meshes get a native PBR material from their own; the frame's lights become
 native point lights in the same units, and its ambient light the native
@@ -35,7 +35,7 @@ import numpy as np
 import quaternion
 
 import manim._native as native
-from manim.material import Pbr
+from manim.material import PbrMaterial
 from manim.renderer._lighting import linear_to_srgb
 from manim.renderer._mesh import NormalAccumulator
 from manim.renderer._paint import lit_color
@@ -725,11 +725,11 @@ def _mesh_nodes(
         else _triangles_by_colour(rgbas, triangles)
     )
     nodes: list[Any] = []
-    pbr = mesh.material if isinstance(mesh.material, Pbr) else None
+    pbr = mesh.material if isinstance(mesh.material, PbrMaterial) else None
     for index, (rgba, part) in enumerate(parts):
         data = native.MeshData(points, part.ravel(), normals, uvs=uvs)
         if pbr is None:
-            # Unlit: the base colour as emitted light only.
+            # UnlitMaterial: the base colour as emitted light only.
             material = native.PbrMaterial(
                 base_color=(0.0, 0.0, 0.0),
                 opacity=float(rgba[3]),

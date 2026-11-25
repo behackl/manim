@@ -140,12 +140,12 @@ def test_paints_become_native_colours():
 
 
 def test_lit_paths_have_the_colour_the_other_renderers_give_them():
-    from manim.material import Pbr
+    from manim.material import PbrMaterial
 
     camera = ThreeDCamera()
     camera.set_phi(50 * np.pi / 180)
     card = Square(3, fill_color=BLUE, fill_opacity=1, stroke_width=0)
-    card.set_material(Pbr())
+    card.set_material(PbrMaterial())
     light = PointLight([2, -4, 5])
     wgpu = _pixels(WgpuRenderer, [card], camera, [light])
     cairo = _pixels(CairoRenderer, [card], camera, [light])

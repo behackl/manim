@@ -121,11 +121,11 @@ def test_meshes_with_a_fixed_orientation_are_drawn_as_without_kept_buffers(turn)
 
 
 def test_each_mesh_is_drawn_with_its_own_material():
-    from manim.material import Pbr
+    from manim.material import PbrMaterial
 
     def sphere(roughness, x):
         mob = Sphere(radius=0.8, resolution=(16, 10)).shift(x * RIGHT)
-        return mob.set_material(Pbr(roughness=roughness))
+        return mob.set_material(PbrMaterial(roughness=roughness))
 
     builder, camera = FrameBuilder(W, H), _camera()
     lights = [PointLight([0, -6, 6])]
@@ -146,12 +146,14 @@ def test_each_mesh_is_drawn_with_its_own_material():
 
 
 def test_lights_and_materials_are_those_of_each_mesh_and_frame():
-    from manim.material import Pbr, Unlit
+    from manim.material import PbrMaterial, UnlitMaterial
 
     rough = Sphere(radius=0.8, resolution=(12, 8)).shift(2 * LEFT)
-    shiny = Sphere(radius=0.8, resolution=(12, 8)).set_material(Pbr(roughness=0.1))
+    shiny = Sphere(radius=0.8, resolution=(12, 8)).set_material(
+        PbrMaterial(roughness=0.1)
+    )
     flat = Sphere(radius=0.8, resolution=(12, 8)).shift(2 * RIGHT)
-    flat.set_material(Unlit())
+    flat.set_material(UnlitMaterial())
     meshes = [rough, shiny, flat]
     builder, camera = FrameBuilder(W, H), _camera()
     positions = ([0, -6, 6], [6, 0, 6])

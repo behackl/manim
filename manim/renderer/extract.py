@@ -32,7 +32,6 @@ from manim.renderer.snapshot import (
     InScene,
     Payload,
     Placement,
-    PointLook,
     RCameraView,
     RImage,
     RMesh,
@@ -40,6 +39,7 @@ from manim.renderer.snapshot import (
     RPaint,
     RPath,
     RPointCloud,
+    RPointLook,
     RPoints,
     RSolidColor,
     RStroke,
@@ -356,7 +356,7 @@ def _payload(mobject: Mobject) -> tuple[Payload | None, dict[str, tuple[str, ...
             color=tuple(float(c) for c in mobject.base_color),
             sizes=mobject.sizes if len(mobject.sizes) else None,
             size=float(mobject.base_size),
-            look=PointLook(
+            look=RPointLook(
                 shape=style.shape,
                 size_units=style.size_units,
                 min_pixels=style.min_pixels,

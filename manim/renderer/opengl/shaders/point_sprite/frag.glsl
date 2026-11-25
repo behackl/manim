@@ -1,6 +1,6 @@
 #version 330
 
-// What a point looks like (PointLook): an antialiased disc, a square of whole
+// What a point looks like (RPointLook): an antialiased disc, a square of whole
 // pixels, a shaded sphere or a soft gaussian splat; with an outline ring and a
 // glow. Colours are straight alpha; the cloud's opacity multiplies them.
 

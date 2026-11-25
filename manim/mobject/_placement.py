@@ -17,10 +17,10 @@ import numpy as np
 from manim.mobject.mobject import Mobject
 from manim.utils.paths import _is_affine_path
 from manim.utils.versioned_fields import (
+    _NEXT_VERSION,
     ArrayField,
     Field,
     _freeze,
-    _next_version,
     _Owner,
 )
 
@@ -77,7 +77,7 @@ class _PlacementField(ArrayField[np.ndarray]):
         super().__set__(obj, value)
         versions = attributes["_field_versions"]
         if versions.get(self.name) != before:
-            versions["points"] = _next_version()
+            versions["points"] = _NEXT_VERSION()
 
 
 class _Matrix(_PlacementField):

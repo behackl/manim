@@ -51,14 +51,14 @@ from manim.renderer.snapshot import (
     RPath,
     RPointCloud,
     RPoints,
-    RSolid,
+    RSolidColor,
     placed_points,
 )
 from manim.utils.transform import Transform
 
 if TYPE_CHECKING:
     from manim.renderer.protocol import CameraState, LightState, RenderConfig
-    from manim.renderer.snapshot import RNode, RPaint, Stroke
+    from manim.renderer.snapshot import RNode, RPaint, RStroke
 
 __all__ = ["CapabilityError", "Converter", "NativeOptions", "native_config"]
 
@@ -543,7 +543,7 @@ def _style_key(node: RNode) -> tuple[Any, ...]:
     paints = (path.fill, *(None if s is None else s.paint for s in strokes))
     key: list[Any] = []
     for slot, paint in zip(_STYLE_SLOTS, paints, strict=True):
-        if paint is None or isinstance(paint, RSolid):
+        if paint is None or isinstance(paint, RSolidColor):
             key.append(None if paint is None else tuple(paint.rgba))
         else:
             key.append(node.versions.get(slot, 0))
@@ -564,7 +564,7 @@ class _Style:
     def __init__(self, path: RPath, lit: np.ndarray | None = None) -> None:
         points = np.asarray(path.points, dtype=float)
         points = points[: len(points) // 4 * 4]
-        fill = _colours(path.fill if lit is None else RSolid(lit), points)
+        fill = _colours(path.fill if lit is None else RSolidColor(lit), points)
         self.fill = native.Fill(color=fill[:, :3], opacity=fill[:, 3])
         self.filled = bool(np.any(fill[:, 3] > 0))
         self.stroke = _stroke(path.stroke, points)
@@ -637,7 +637,7 @@ def _colours(paint: RPaint, points: np.ndarray) -> np.ndarray:
     (a gradient's stops at the points' positions along it, as the other
     renderers draw it between its start and end).
     """
-    if isinstance(paint, RSolid):
+    if isinstance(paint, RSolidColor):
         return np.asarray(paint.rgba, dtype=float).reshape(1, 4)
     if isinstance(paint, RColorField):
         raise CapabilityError("The wgpu renderer cannot draw colour fields yet.")
@@ -661,7 +661,7 @@ def _colours(paint: RPaint, points: np.ndarray) -> np.ndarray:
     raise TypeError(f"Unknown paint {type(paint).__name__}.")
 
 
-def _stroke(stroke: Stroke, points: np.ndarray) -> native.Stroke:
+def _stroke(stroke: RStroke, points: np.ndarray) -> native.Stroke:
     rgbas = _colours(stroke.paint, points)
     return native.Stroke(
         color=rgbas[:, :3],

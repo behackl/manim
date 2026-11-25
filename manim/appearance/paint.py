@@ -50,7 +50,7 @@ __all__ = [
     "ColorField",
     "LinearGradient",
     "Paint",
-    "Solid",
+    "SolidColor",
     "ValueColors",
     "interpolate_paint",
 ]

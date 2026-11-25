@@ -75,6 +75,8 @@ __all__ = [
     "FixedInFrame",
     "InScene",
     "PointLook",
+
+    "RPointLook",
     "Payload",
     "Placement",
     "RCameraView",
@@ -196,7 +198,7 @@ class RPoints(NamedTuple):
     stroke_width: float
 
 
-class PointLook(NamedTuple):
+class RPointLook(NamedTuple):
     """How the points of a :class:`RPointCloud` look (``PointCloud``'s style
     keywords). Renderers raise :class:`~.CapabilityError` for what they cannot draw.
     """
@@ -248,7 +250,7 @@ class RPointCloud(NamedTuple):
     #: ``(n,)`` diameters, or ``None``: every point is ``size``.
     sizes: np.ndarray | None
     size: float
-    look: PointLook
+    look: RPointLook
     #: The points shown, by index: ``points[start:stop]``.
     start: int
     stop: int

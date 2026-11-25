@@ -767,3 +767,35 @@ def test_point_cloud_scene_sizes_scale_with_the_cloud():
     assert width(disc.copy().scale(2)) == pytest.approx(2 * one, abs=1)
     assert width(disc.copy().stretch(8, 0)) == pytest.approx(2 * one, abs=1)
     assert width(pixels.copy().scale(3)) == width(pixels)
+
+
+def test_unknown_paints_and_materials_raise_on_wgpu():
+    # Paints and materials of one's own that the renderer does not know are not
+    # drawn as something else.
+    from dataclasses import dataclass
+
+    from manim import Sphere
+    from manim.material import Material
+    from manim.paint import Paint
+    from manim.renderer.protocol import CapabilityError
+
+    class Opaque(Paint):
+        __slots__ = ()
+
+        def __init__(self):
+            object.__setattr__(self, "_rgbas", np.ones((1, 4)))
+
+        def resolve(self, points):
+            return ("my", "paint")
+
+    @dataclass(frozen=True, slots=True)
+    class Toon(Material):
+        bands: int = 3
+
+    for mobject in (
+        Square(fill_opacity=1).set_fill(Opaque()),
+        Square(fill_opacity=1).set_material(Toon()),
+        Sphere(material=Toon()),
+    ):
+        with pytest.raises(CapabilityError):
+            _pixels(WgpuRenderer, [mobject], lights=[PointLight([0, 0, 10])])

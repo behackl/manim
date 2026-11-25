@@ -35,8 +35,7 @@ import numpy as np
 import quaternion
 
 import manim._native as native
-from manim.material import PbrMaterial
-from manim.renderer._lighting import linear_to_srgb
+from manim.renderer._lighting import is_lit, linear_to_srgb
 from manim.renderer._mesh import NormalAccumulator
 from manim.renderer._paint import lit_color
 from manim.renderer._view import eye
@@ -479,7 +478,7 @@ def _lit(
     """The one colour of a lit path's fill, as the other renderers draw it."""
     if not isinstance(node.payload, RPath):
         return None
-    return lit_color(node, eye_point, lights, ambient)
+    return lit_color(node, eye_point, lights, ambient, "wgpu")
 
 
 def _light(index: int, light: LightState) -> native.RPointLight:
@@ -658,7 +657,10 @@ def _colours(paint: RPaint, points: np.ndarray) -> np.ndarray:
             [np.interp(np.clip(t, 0, 1), positions, stops[:, i]) for i in range(4)],
             axis=1,
         )
-    raise TypeError(f"Unknown paint {type(paint).__name__}.")
+    raise CapabilityError(
+        f"The wgpu renderer cannot draw the paint {type(paint).__name__}: it draws "
+        "RSolidColor and RLinearGradient."
+    )
 
 
 def _stroke(stroke: RStroke, points: np.ndarray) -> native.Stroke:
@@ -725,7 +727,7 @@ def _mesh_nodes(
         else _triangles_by_colour(rgbas, triangles)
     )
     nodes: list[Any] = []
-    pbr = mesh.material if isinstance(mesh.material, PbrMaterial) else None
+    pbr = mesh.material if is_lit(mesh.material, "wgpu") else None
     for index, (rgba, part) in enumerate(parts):
         data = native.MeshData(points, part.ravel(), normals, uvs=uvs)
         if pbr is None:

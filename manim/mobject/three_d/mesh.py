@@ -91,7 +91,7 @@ class MeshMobject(_MatrixPlaced):
 
     # Meshes have the styling methods of VMobjects that groups call, so they can be
     # in a VGroup (spheres as the vertices of a graph, for example).
-    _vmobject_like = True
+    _can_be_in_vgroup = True
     _local = "vertices"
     #: The points where the mesh was made, before :attr:`matrix` places them.
     vertices: ArrayField[np.ndarray] = _PlacementField(np.float64)

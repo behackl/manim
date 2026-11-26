@@ -146,9 +146,11 @@ class Mobject:
     """
 
     points: ArrayField[Point3D_Array] = ArrayField(np.float64)
-    #: Whether the mobject may be a submobject of a VMobject (see
-    #: ``vectorized_mobject._is_vmobject_like``).
-    _vmobject_like: ClassVar[bool] = False
+    #: Whether instances may be submobjects of a :class:`.VGroup` (and any VMobject):
+    #: true for classes with the styling methods that groups call on their members
+    #: (``set_fill``, ``set_stroke``, ``set_style``, ...), which are VMobjects and
+    #: meshes. A class flag, as ``_accepts_submobject`` asks it for every member.
+    _can_be_in_vgroup: ClassVar[bool] = False
     #: Whether the mobject keeps its placement as an affine map next to its points,
     #: so that shifting, rotating, scaling, stretching and applying a matrix change
     #: that map and leave the points alone (see :meth:`_apply_affine`).

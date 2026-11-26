@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import numpy as np
 
+from manim.appearance.paint import ValueColors
 from manim.mobject._placement import (
     _IDENTITY,
     _MatrixPlaced,
@@ -38,7 +39,6 @@ from manim.mobject._placement import (
     _PlacementField,
 )
 from manim.mobject.mobject import Mobject
-from manim.paint import ValueColors
 from manim.utils.color import WHITE, ManimColor, ParsableManimColor
 from manim.utils.paths import straight_path
 from manim.utils.versioned_fields import ArrayField, Field

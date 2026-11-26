@@ -22,10 +22,10 @@ from typing import TYPE_CHECKING, Any
 from .material import Material, PbrMaterial, UnlitMaterial, interpolate_material
 from .paint import (
     ColorField,
-    GridId,
     LinearGradient,
     Paint,
     SolidColor,
+    ValueColors,
     interpolate_paint,
 )
 

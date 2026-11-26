@@ -74,9 +74,6 @@ __all__ = [
     "FacingCamera",
     "FixedInFrame",
     "InScene",
-    "PointLook",
-
-    "RPointLook",
     "Payload",
     "Placement",
     "RCameraView",
@@ -88,6 +85,7 @@ __all__ = [
     "RPaint",
     "RPath",
     "RPointCloud",
+    "RPointLook",
     "RPoints",
     "RSolidColor",
     "STROKE_WIDTH_UNIT",

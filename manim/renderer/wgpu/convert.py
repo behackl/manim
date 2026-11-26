@@ -317,7 +317,7 @@ class Converter:
         view_shapes: dict[int, tuple[int, float, float]] = {}
         for node in nodes:
             made, size = self._of(node)
-            (fixed if node.fixed_in_frame else children).extend(made)
+            (fixed if node.is_fixed_in_frame else children).extend(made)
             if size is not None:
                 camera_id = node.payload.camera_id  # type: ignore[union-attr]
                 view_shapes[node.uid] = (camera_id, *size)

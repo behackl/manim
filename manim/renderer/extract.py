@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from manim.appearance.material import UnlitMaterial
+from manim.appearance.paint import Paint
 from manim.mobject._placement import _IDENTITY, _MatrixPlaced
 from manim.mobject.mobject import Mobject
 from manim.mobject.three_d.mesh import MeshMobject

@@ -121,7 +121,7 @@ def test_meshes_with_a_fixed_orientation_are_drawn_as_without_kept_buffers(turn)
 
 
 def test_each_mesh_is_drawn_with_its_own_material():
-    from manim.material import PbrMaterial
+    from manim.appearance.material import PbrMaterial
 
     def sphere(roughness, x):
         mob = Sphere(radius=0.8, resolution=(16, 10)).shift(x * RIGHT)
@@ -146,7 +146,7 @@ def test_each_mesh_is_drawn_with_its_own_material():
 
 
 def test_lights_and_materials_are_those_of_each_mesh_and_frame():
-    from manim.material import PbrMaterial, UnlitMaterial
+    from manim.appearance.material import PbrMaterial, UnlitMaterial
 
     rough = Sphere(radius=0.8, resolution=(12, 8)).shift(2 * LEFT)
     shiny = Sphere(radius=0.8, resolution=(12, 8)).set_material(

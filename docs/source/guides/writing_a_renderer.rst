@@ -35,8 +35,8 @@ other states, as a call can come from elsewhere (:meth:`.Scene.get_image`).
 
     import numpy as np
 
-    from manim.renderer.protocol import PixelFrame, RendererState
-    from manim.renderer.snapshot import placed_points
+    from manim.renderer.protocol import PixelFrame, RenderConfig, Renderer, RendererState
+    from manim.renderer.snapshot import RNode, placed_points
 
 
     class PlainRenderer(Renderer):
@@ -64,7 +64,8 @@ other states, as a call can come from elsewhere (:meth:`.Scene.get_image`).
                     continue
                 # A mesh is placed by the node's transform (see below).
                 points = placed_points(points, node.transform)
-                xy = (points[:, :2] - camera.center[:2]) * scale
+                # the bounding box of the node's points, in pixels
+                xy = (points[:, :2] - np.asarray(camera.center)[:2]) * scale
                 low = np.floor(xy.min(axis=0) + [width / 2, height / 2]).astype(int)
                 high = np.ceil(xy.max(axis=0) + [width / 2, height / 2]).astype(int)
                 # clipped to the frame; row zero is the top

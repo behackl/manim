@@ -7,7 +7,7 @@ objects made for a snapshot are kept while the snapshot's field versions stay
 the same (:class:`Converter`): an unchanged mobject gives the very same native
 objects, which the native resolver skips (it compares them by identity).
 
-Paints (:mod:`manim.paint`) become native fills and strokes: one colour, or a
+Paints (:mod:`manim.appearance.paint`) become native fills and strokes: one colour, or a
 gradient's stops spread over the path's points. Lit paths (:class:`.PbrMaterial`) are
 drawn in the one colour the other renderers give them (:func:`.lit_color`).
 Meshes get a native PBR material from their own; the frame's lights become

@@ -140,7 +140,7 @@ def test_paints_become_native_colours():
 
 
 def test_lit_paths_have_the_colour_the_other_renderers_give_them():
-    from manim.material import PbrMaterial
+    from manim.appearance.material import PbrMaterial
 
     camera = ThreeDCamera()
     camera.set_phi(50 * np.pi / 180)
@@ -775,8 +775,8 @@ def test_unknown_paints_and_materials_raise_on_wgpu():
     from dataclasses import dataclass
 
     from manim import Sphere
-    from manim.material import Material
-    from manim.paint import Paint
+    from manim.appearance.material import Material
+    from manim.appearance.paint import Paint
     from manim.renderer.protocol import CapabilityError
 
     class Opaque(Paint):

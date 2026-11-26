@@ -70,6 +70,7 @@ __all__ = [
     "PointLight",
     "SolidColor",
     "UnlitMaterial",
+    "ValueColors",
     "interpolate_material",
     "interpolate_paint",
 ]

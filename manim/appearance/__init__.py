@@ -48,6 +48,7 @@ __all__ = [
     "PbrMaterial",
     "SolidColor",
     "UnlitMaterial",
+    "ValueColors",
     "VertexColors",
     "interpolate_material",
     "interpolate_paint",

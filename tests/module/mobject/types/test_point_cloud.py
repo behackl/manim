@@ -103,7 +103,7 @@ def test_fade_in_animates_the_opacity_only():
     ) == colors
 
 
-def test_values_are_coloured_by_value_colors():
+def test_values_are_colored_by_value_colors():
     mapping = ValueColors([BLUE, RED], domain=(0, 1))
     cloud = PointCloud(np.zeros((3, 3)), values=[0, 0.5, 2], value_colors=mapping)
     colors = cloud.point_colors()
@@ -137,7 +137,7 @@ def test_transforms_need_equal_counts_and_point_to_resampled():
     np.testing.assert_allclose(animation.mobject.points, small.points)
 
 
-def test_moves_and_equal_colours_keep_the_data_versions():
+def test_moves_and_equal_colors_keep_the_data_versions():
     cloud = PointCloud(_points(), color=PINK)
     animation = Transform(cloud, cloud.copy().shift(RIGHT).rotate(0.4))
     animation.begin()
@@ -223,7 +223,7 @@ def test_discs_and_squares_are_drawn_alike_on_cairo_and_opengl(renderer, look):
 
 
 @RENDERERS
-def test_opacity_multiplies_the_colour_alpha_at_drawing(renderer):
+def test_opacity_multiplies_the_color_alpha_at_drawing(renderer):
     # A point of color alpha 0.5 in a cloud of opacity 0.5: alpha 0.25 over black.
     def centre(opacity):
         cloud = PointCloud(

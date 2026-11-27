@@ -26,6 +26,7 @@ mod python;
 mod render;
 mod resolve;
 mod robjects;
+mod wire;
 
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {

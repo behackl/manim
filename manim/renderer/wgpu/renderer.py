@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 
 from ..protocol import RenderConfig, RendererState
+from . import wire
 from .convert import Converter, NativeOptions, native_config
+from .wire import PacketWriter
 
 if TYPE_CHECKING:
     from manim.typing import RGBAPixelArray
@@ -56,10 +59,19 @@ class WgpuRenderer:
         :class:`~manim.renderer.wgpu.convert.NativeOptions`.
     """
 
-    def __init__(self, options: NativeOptions | None = None) -> None:
+    def __init__(
+        self, options: NativeOptions | None = None, transport: str | None = None
+    ) -> None:
         self.options = NativeOptions() if options is None else options
+        #: ``"objects"``: render objects handed over; ``"packets"``: the tree
+        #: written as bytes (:mod:`.wire`) and read by the native side
+        #: (prototype; ``MANIM_WGPU_TRANSPORT`` sets the default).
+        self.transport = transport or os.environ.get("MANIM_WGPU_TRANSPORT", "objects")
         self._native: Any = None
-        self._converter = Converter()
+        self._writer = PacketWriter()
+        self._converter = self._new_converter()
+        #: The size of the last packet, in bytes (``"packets"`` only).
+        self.last_packet_size = 0
         self._state = RendererState.UNOPENED
 
     @property
@@ -77,12 +89,23 @@ class WgpuRenderer:
             self._native = manim._native.WgpuRenderer()
             self._state = RendererState.OPEN
         root, view_shapes = self._converter.root(nodes, config)
-        pixels = self._native.render(
-            root,
-            native_config(config, self.options, view_shapes),
-            self._converter.overlay,
-        )
+        native = native_config(config, self.options, view_shapes)
+        if self.transport == "packets":
+            packet = self._writer.packet(root, native, self._converter.overlay)
+            self.last_packet_size = len(packet)
+            pixels = self._native.render_packet(packet)
+        else:
+            pixels = self._native.render(root, native, self._converter.overlay)
         return _NativeFrame(np.asarray(pixels))
+
+    def _new_converter(self) -> Converter:
+        if self.transport == "packets":
+            return Converter(wire)
+        if self.transport != "objects":
+            raise ValueError(f"unknown transport {self.transport!r}")
+        import manim._native
+
+        return Converter(manim._native)
 
     def __enter__(self) -> Self:
         return self
@@ -95,5 +118,6 @@ class WgpuRenderer:
         if self._state is RendererState.CLOSED:
             return
         self._native = None
-        self._converter = Converter()
+        self._writer = PacketWriter()
+        self._converter = self._new_converter()
         self._state = RendererState.CLOSED

@@ -15,7 +15,7 @@
   change, and every scene is sent whole again; everything else is read
   per call. `tests/module/test_wgpu_renderer.py` checks that every field
   is read, so a new field needs code here.
-- **Errors:** `Error::Unsupported` becomes `CapabilityException`,
+- **Errors:** `Error::Unsupported` becomes `CapabilityError`,
   `Error::Invalid` `ValueError`, GPU and shader errors `RuntimeError`.
 - **Frame hold:** a frame that shows what the last one showed returns
   the last pixels without rendering (`FrameHold`).

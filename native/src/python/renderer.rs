@@ -23,6 +23,7 @@ use crate::gpu::device::Memory;
 use crate::python::robjects::{node_of, transform_from_py};
 use crate::render::settings::{Camera, CameraView, ShadowMethod, ViewSettings};
 use crate::resolve::Resolvers;
+use crate::wire::driver::Driver;
 
 impl From<Error> for PyErr {
     fn from(error: Error) -> PyErr {
@@ -34,13 +35,13 @@ impl From<Error> for PyErr {
     }
 }
 
-/// The protocol's `CapabilityException` with `message`: what a renderer
+/// The protocol's `CapabilityError` with `message`: what a renderer
 /// raises when it is asked for something it cannot do.
 fn capability_exception(message: String) -> PyErr {
     Python::attach(|py| {
         match py
             .import("manim.renderer.protocol")
-            .and_then(|protocol| protocol.getattr("CapabilityException"))
+            .and_then(|protocol| protocol.getattr("CapabilityError"))
         {
             Ok(class) => PyErr::from_type(class.cast_into().expect("an exception class"), message),
             Err(error) => error,
@@ -70,6 +71,9 @@ pub struct WgpuRenderer {
     last: Option<Vec<u8>>,
     hold: FrameHold,
     frames: u64,
+    /// The packet path (`render_packet`): its own decoder, resolvers and
+    /// pipeline.
+    driver: Driver,
 }
 
 #[pymethods]
@@ -82,7 +86,30 @@ impl WgpuRenderer {
             last: None,
             hold: FrameHold::default(),
             frames: 0,
+            driver: Driver::default(),
         }
+    }
+
+    /// Draws the frame of a render packet (native/src/wire/README.md): the
+    /// same frame `render` draws from render objects, as an `(H, W, 4)`
+    /// uint8 array.
+    fn render_packet<'py>(
+        &mut self,
+        py: Python<'py>,
+        packet: &[u8],
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let (width, height, pixels) = py.detach(|| self.driver.render(packet))?;
+        let array = pixels
+            .into_pyarray(py)
+            .reshape([height as usize, width as usize, 4])?;
+        Ok(array.into_any())
+    }
+
+    /// How many values and nodes the packet path keeps (sent and not yet
+    /// released).
+    #[getter]
+    fn packet_objects(&self) -> usize {
+        self.driver.decoder.live()
     }
 
     /// The tree under `root` seen with `config`: an `(H, W, 4)` uint8

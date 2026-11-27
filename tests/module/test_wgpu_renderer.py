@@ -129,7 +129,7 @@ def test_lights_shade_meshes_and_without_lights_nothing_is_shaded():
     assert not np.array_equal(lit, moved)
 
 
-def test_paints_become_native_colours():
+def test_paints_become_native_colors():
     gradient = Square(2).set_fill([RED, BLUE], opacity=1).set_stroke(width=0)
     pixels = _pixels(WgpuRenderer, [gradient])
     cairo = _pixels(CairoRenderer, [gradient])
@@ -139,7 +139,7 @@ def test_paints_become_native_colours():
     assert np.abs(pixels[H // 2, W // 2] - cairo[H // 2, W // 2]).max() <= 12
 
 
-def test_lit_paths_have_the_colour_the_other_renderers_give_them():
+def test_lit_paths_have_the_color_the_other_renderers_give_them():
     from manim.appearance.material import PbrMaterial
 
     camera = ThreeDCamera()
@@ -190,7 +190,7 @@ def test_unchanged_snapshots_give_the_same_native_objects(monkeypatch):
             opacity=1,
         ),
     ],
-    ids=["image", "fixed orientation", "colour field"],
+    ids=["image", "fixed orientation", "color field"],
 )
 def test_what_the_native_renderer_cannot_draw_raises(mobject):
     with pytest.raises(CapabilityError), WgpuRenderer() as renderer:
@@ -279,8 +279,8 @@ def test_point_clouds_are_drawn_as_on_opengl(alpha):
 
     rng = np.random.default_rng(0)
     points = np.c_[rng.uniform(-6, 6, (3000, 2)), np.zeros(3000)]
-    colours = np.c_[rng.uniform(0, 1, (3000, 3)), np.full(3000, alpha)]
-    cloud = _cloud(points, colours, width=6)
+    colors = np.c_[rng.uniform(0, 1, (3000, 3)), np.full(3000, alpha)]
+    cloud = _cloud(points, colors, width=6)
     wgpu, opengl = _pixels(WgpuRenderer, [cloud]), _pixels(OpenGLRenderer, [cloud])
     assert (wgpu[..., :3].max(-1) > 20).mean() > 0.2
     # Up to a row or column where a square's edge lands on a pixel's centre (the
@@ -642,7 +642,7 @@ def test_point_cloud_looks_are_drawn_as_on_opengl(look):
     assert (np.abs(wgpu - opengl)[..., :3].max(-1) > 40).mean() < 0.02
 
 
-def test_point_cloud_opacity_multiplies_the_colour_alpha():
+def test_point_cloud_opacity_multiplies_the_color_alpha():
     from manim import PointCloud
 
     def centre(opacity):

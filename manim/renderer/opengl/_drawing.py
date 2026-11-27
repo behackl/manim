@@ -605,7 +605,7 @@ class SnapshotDrawing:
         if len(rgbas) == len(cloud.points):
             vertices["color"] = rgbas
         elif len(rgbas) == 1:
-            # One colour for every point: broadcast (np.resize copies it per point
+            # One color for every point: broadcast (np.resize copies it per point
             # through Python-level tiling, the slowest part of drawing a large cloud).
             vertices["color"] = rgbas[0]
         else:

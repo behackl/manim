@@ -62,7 +62,7 @@ def test_unchanged_meshes_keep_their_buffers_and_changes_rebuild_them():
         camera.set_theta(10 * DEGREES)
         frames.append(_draw(renderer, builder, camera, [sphere, cone]))
         assert _made(renderer) == first
-        # A change of colours makes new buffers for that mesh only; a move keeps
+        # A change of colors makes new buffers for that mesh only; a move keeps
         # them (the shader places the mesh).
         sphere.set_opacity(0.6)
         frames.append(_draw(renderer, builder, camera, [sphere, cone]))

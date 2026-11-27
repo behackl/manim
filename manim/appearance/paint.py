@@ -419,10 +419,10 @@ class LinearGradient(_StopPaint):
 
 
 class ValueColors:
-    """Colours for numbers: colour stops spread evenly over ``domain``, linear
+    """Colors for numbers: color stops spread evenly over ``domain``, linear
     between them and clamped outside it. Immutable.
 
-    Not a paint: it colours values (one per point of a :class:`.PointCloud`, say),
+    Not a paint: it colors values (one per point of a :class:`.PointCloud`, say),
     not an area. ::
 
         heights = ValueColors([BLUE, WHITE, RED], domain=(-1, 1))
@@ -431,9 +431,9 @@ class ValueColors:
     Parameters
     ----------
     colors
-        Two or more colours.
+        Two or more colors.
     domain
-        The values the first and the last colour stand for.
+        The values the first and the last color stand for.
     opacities
         One opacity for all stops, or one per stop.
     """
@@ -480,7 +480,7 @@ class ValueColors:
         return self._domain
 
     def __call__(self, values: Any) -> FloatRGBA_Array:
-        """The RGBA colour of each value, shape ``(n, 4)``."""
+        """The RGBA color of each value, shape ``(n, 4)``."""
         values = np.asarray(values, dtype=float).reshape(-1)
         low, high = self._domain
         stops = len(self._rgbas)

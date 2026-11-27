@@ -1,13 +1,13 @@
 """Point clouds (:class:`.RPointCloud`) on the OpenGL renderer: one instanced quad per
 point, drawn by the ``point_sprite`` shaders.
 
-Per-point arrays (positions, colours, sizes) are uploaded once per array, keyed by
+Per-point arrays (positions, colors, sizes) are uploaded once per array, keyed by
 the array object (frozen field arrays are shared by copies of a cloud, and a new
 array is a new value), and freed when no cloud drew them for a frame. A moving or
 fading cloud uploads nothing: its placement and opacity are uniforms.
 
 Density clouds (``look.density``) count overlapping points in a float target
-(``R32F``: counts stay exact far beyond what a half float holds), then colour the
+(``R32F``: counts stay exact far beyond what a half float holds), then color the
 counts by the density ramp into the frame, with the cloud's opacity applied there.
 """
 
@@ -285,7 +285,7 @@ class PointClouds:
         framebuffer.clear(0.0, 0.0, 0.0, 0.0)
         program = self._program
         assert program is not None
-        # Each point adds its coverage (times its colour's alpha) to the count.
+        # Each point adds its coverage (times its color's alpha) to the count.
         _set(program, "additive", 1.0)
         _set(program, "opacity", 1.0)
         context.disable(moderngl.DEPTH_TEST)

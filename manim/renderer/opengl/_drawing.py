@@ -398,7 +398,7 @@ class SnapshotDrawing:
         #: holds the frame's lights; reset for every list of nodes drawn.
         self._mesh_target: DrawTarget | None = None
         self._mesh_lights = False
-        #: Textures of colour fields by grid id (premultiplied RGBA).
+        #: Textures of color fields by grid id (premultiplied RGBA).
         self._fields: dict[int, moderngl.Texture] = {}
         self._layer: _Layer | None = None
         self._memo = PrefixMemo()
@@ -600,7 +600,7 @@ class SnapshotDrawing:
         if len(rgbas) == len(cloud.points):
             vertices["color"] = rgbas
         elif len(rgbas) == 1:
-            # One colour for every point: broadcast (np.resize copies it per point
+            # One color for every point: broadcast (np.resize copies it per point
             # through Python-level tiling, the slowest part of drawing a large cloud).
             vertices["color"] = rgbas[0]
         else:

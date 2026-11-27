@@ -276,7 +276,7 @@ class PMobject(_MatrixPlaced):
         self, mobject1: Mobject, mobject2: Mobject, alpha: float
     ) -> Self:
         start, end = mobject1.rgbas, mobject2.rgbas
-        # Equal colours stay the array they are: a new one would be a new version
+        # Equal colors stay the array they are: a new one would be a new version
         # every frame, and renderers would take the cloud anew.
         self.rgbas = (
             start

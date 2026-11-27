@@ -60,6 +60,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ColorField",
+    "GridId",
     "LinearGradient",
     "Paint",
     "SolidColor",
@@ -457,7 +458,9 @@ class ValueColors:
         rgbs = np.array([ManimColor(c).to_rgb() for c in colors], dtype=float)
         alphas = np.broadcast_to(np.asarray(opacities, dtype=float), (len(rgbs),))
         object.__setattr__(
-            self, "_rgbas", _frozen(np.column_stack([rgbs, alphas]), (len(rgbs), 4))
+            self,
+            "_rgbas",
+            _frozen_array(np.column_stack([rgbs, alphas]), (len(rgbs), 4)),
         )
         object.__setattr__(self, "_domain", (low, high))
 
@@ -501,7 +504,9 @@ class ValueColors:
         count = max(len(self._rgbas), len(other._rgbas))
         start, end = _stretched(self._rgbas, count), _stretched(other._rgbas, count)
         result = ValueColors.__new__(ValueColors)
-        object.__setattr__(result, "_rgbas", _frozen((1 - alpha) * start + alpha * end))
+        object.__setattr__(
+            result, "_rgbas", _frozen_array((1 - alpha) * start + alpha * end)
+        )
         low = (1 - alpha) * self._domain[0] + alpha * other._domain[0]
         high = (1 - alpha) * self._domain[1] + alpha * other._domain[1]
         object.__setattr__(result, "_domain", (low, high))

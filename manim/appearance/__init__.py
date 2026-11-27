@@ -26,6 +26,7 @@ from manim.constants import (
 from .material import Material, PbrMaterial, UnlitMaterial, interpolate_material
 from .paint import (
     ColorField,
+    GridId,
     LinearGradient,
     Paint,
     SolidColor,

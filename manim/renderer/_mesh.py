@@ -188,7 +188,7 @@ def vertex_normals(
     return NormalAccumulator(points, triangles).normals(points)
 
 
-def _unit_or_up(normals: np.ndarray, up: bool = True) -> np.ndarray:
+def _unit_or_up(normals: Vector3D_Array, up: bool = True) -> Vector3D_Array:
     """``normals`` scaled to length one; ``(0, 0, 1)`` (with ``up``, else zero)
     where they have no direction.
     """

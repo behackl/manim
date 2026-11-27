@@ -212,7 +212,7 @@ def test_a_placed_cloud_with_a_fixed_orientation_is_drawn_where_cairo_draws_it()
 
 
 @pytest.mark.parametrize("renderer", ["cairo", "opengl"])
-def test_one_colour_for_every_point_is_drawn_as_one_per_point(renderer):
+def test_one_color_for_every_point_is_drawn_as_one_per_point(renderer):
     if renderer == "cairo":
         from manim.renderer.cairo import CairoRenderer as Renderer
     else:
@@ -225,10 +225,10 @@ def test_one_colour_for_every_point_is_drawn_as_one_per_point(renderer):
             frame = FrameBuilder(160, 90).build(Camera(), [cloud])
             return r.render(*frame).pixels().astype(int)
 
-    colour = [0.9, 0.3, 0.6, 1.0]
-    one = draw([colour])
+    color = [0.9, 0.3, 0.6, 1.0]
+    one = draw([color])
     assert one[..., :3].max() > 200
-    np.testing.assert_array_equal(one, draw(np.tile(colour, (50, 1))))
+    np.testing.assert_array_equal(one, draw(np.tile(color, (50, 1))))
 
 
 def test_point_clouds_in_groups_move_with_the_group():
@@ -259,7 +259,7 @@ def test_fading_a_cloud_makes_its_points_transparent():
     assert cloud.rgbas[0, 3] == pytest.approx(0.8)
 
 
-def test_animations_that_keep_the_colours_keep_the_colour_array():
+def test_animations_that_keep_the_colors_keep_the_color_array():
     # A new array every frame would be a new version: renderers would take the
     # cloud's points anew while it only moves.
     cloud = _cloud()

@@ -194,7 +194,7 @@ def vertex_normals(
     return _unit_or_up(normals)
 
 
-def _unit_or_up(normals: np.ndarray, up: bool = True) -> np.ndarray:
+def _unit_or_up(normals: Vector3D_Array, up: bool = True) -> Vector3D_Array:
     """``normals`` scaled to length one; ``(0, 0, 1)`` (with ``up``, else zero)
     where they have no direction.
     """
@@ -226,7 +226,9 @@ def cofactors(linear: np.ndarray) -> np.ndarray:
 _WELD_TOLERANCE = 1e-6
 
 
-def _welded(points: np.ndarray, triangles: np.ndarray) -> np.ndarray | None:
+def _welded(
+    points: Point3D_Array, triangles: TriangleIndices_Array
+) -> npt.NDArray[np.intp] | None:
     """For each vertex, the index of one vertex at the same point, for vertices
     that share a point and are corners of the same smooth surface; ``None`` if no
     vertices share a point.

@@ -144,21 +144,21 @@ def test_cairo_does_not_light_faces_without_area_when_placed():
     lights = [LightState(np.array([0.0, -6, 6]), (1.0, 1.0, 1.0), 50.0)]
     camera = _camera()._state()
 
-    def line_colour(mesh):
+    def line_color(mesh):
         faces = mesh_faces(snapshot(mesh), camera, (W, H), lights, (0.2, 0.2, 0.2))
         # The face of the first triangle: its corners are the line's points.
         line = [f for f in faces if np.allclose(f.payload.points[0], mesh.points[0])]
         return np.asarray(line[0].payload.fill.rgba)
 
     flat = MeshMobject(points=points, triangles=triangles)
-    ambient_only = line_colour(flat)
+    ambient_only = line_color(flat)
     # Whether rounding leaves the placed corners off the line depends on the
     # rotation: try many.
     for angle in np.linspace(0.1, 3.0, 30):
         for axis in ([1, 2, 3], [0.2, 1, 0.5], [1, 0, 1]):
             placed = MeshMobject(points=points, triangles=triangles)
             placed.rotate(angle, axis)
-            np.testing.assert_allclose(line_colour(placed), ambient_only, atol=1e-12)
+            np.testing.assert_allclose(line_color(placed), ambient_only, atol=1e-12)
 
 
 def test_a_renderer_written_against_the_contract_places_meshes():

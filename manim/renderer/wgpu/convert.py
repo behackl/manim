@@ -563,7 +563,7 @@ class _Style:
     def __init__(self, path: RPath, lit: np.ndarray | None = None) -> None:
         points = np.asarray(path.points, dtype=float)
         points = points[: len(points) // 4 * 4]
-        fill = _colours(path.fill if lit is None else RSolidColor(lit), points)
+        fill = _colors(path.fill if lit is None else RSolidColor(lit), points)
         self.fill = native.Fill(color=fill[:, :3], opacity=fill[:, 3])
         self.filled = bool(np.any(fill[:, 3] > 0))
         self.stroke = _stroke(path.stroke, points)
@@ -631,7 +631,7 @@ def _path_nodes(uid: int, path: RPath, style: _Style) -> list[Any]:
     return nodes
 
 
-def _colours(paint: RPaint, points: np.ndarray) -> np.ndarray:
+def _colors(paint: RPaint, points: np.ndarray) -> np.ndarray:
     """A paint as native colors: one RGBA color, or one per point of the path
     (a gradient's stops at the points' positions along it, as the other
     renderers draw it between its start and end).
@@ -639,7 +639,7 @@ def _colours(paint: RPaint, points: np.ndarray) -> np.ndarray:
     if isinstance(paint, RSolidColor):
         return np.asarray(paint.rgba, dtype=float).reshape(1, 4)
     if isinstance(paint, RColorField):
-        raise CapabilityError("The wgpu renderer cannot draw colour fields yet.")
+        raise CapabilityError("The wgpu renderer cannot draw color fields yet.")
     if isinstance(paint, RLinearGradient):
         stops = np.asarray(paint.rgbas, dtype=float)
         if len(stops) == 1 or len(points) == 0:
@@ -664,7 +664,7 @@ def _colours(paint: RPaint, points: np.ndarray) -> np.ndarray:
 
 
 def _stroke(stroke: RStroke, points: np.ndarray) -> native.Stroke:
-    rgbas = _colours(stroke.paint, points)
+    rgbas = _colors(stroke.paint, points)
     return native.Stroke(
         color=rgbas[:, :3],
         opacity=rgbas[:, 3],
@@ -724,7 +724,7 @@ def _mesh_nodes(
     parts = (
         [(rgbas[0], triangles)]
         if len(rgbas) == 1
-        else _triangles_by_colour(rgbas, triangles)
+        else _triangles_by_color(rgbas, triangles)
     )
     nodes: list[Any] = []
     pbr = mesh.material if is_lit(mesh.material, "wgpu") else None
@@ -759,20 +759,20 @@ def _mesh_nodes(
     return nodes
 
 
-def _triangles_by_colour(
+def _triangles_by_color(
     rgbas: np.ndarray, triangles: np.ndarray
 ) -> list[tuple[np.ndarray, np.ndarray]]:
     """The triangles of a mesh with a color per vertex, grouped by color; each
     triangle's three vertices must have the same color (as on the faces of a
     checkerboard surface).
     """
-    corner_colours = rgbas[triangles]
-    if not np.all(corner_colours == corner_colours[:, :1]):
+    corner_colors = rgbas[triangles]
+    if not np.all(corner_colors == corner_colors[:, :1]):
         raise CapabilityError(
-            "The wgpu renderer cannot draw colours that vary across a triangle yet."
+            "The wgpu renderer cannot draw colors that vary across a triangle yet."
         )
-    colours, which = np.unique(corner_colours[:, 0], axis=0, return_inverse=True)
-    return [(colour, triangles[which == i]) for i, colour in enumerate(colours)]
+    colors, which = np.unique(corner_colors[:, 0], axis=0, return_inverse=True)
+    return [(color, triangles[which == i]) for i, color in enumerate(colors)]
 
 
 def _face_outlines(uid: int, mesh: RMesh, points: np.ndarray) -> list[Any]:
@@ -792,8 +792,8 @@ def _face_outlines(uid: int, mesh: RMesh, points: np.ndarray) -> list[Any]:
     if len(stroke_rgbas) == 1:
         parts = [(stroke_rgbas[0], curves)]
     else:
-        colours, which = np.unique(stroke_rgbas, axis=0, return_inverse=True)
-        parts = [(colour, curves[which == i]) for i, colour in enumerate(colours)]
+        colors, which = np.unique(stroke_rgbas, axis=0, return_inverse=True)
+        parts = [(color, curves[which == i]) for i, color in enumerate(colors)]
     return [
         native.RCurve3D(
             uid=uid + FACE_OUTLINES_UID + (index << PART_SHIFT),

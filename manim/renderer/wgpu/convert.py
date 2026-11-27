@@ -34,7 +34,14 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import quaternion
 
-import manim._native as native
+from . import wire
+
+import manim._native
+
+#: The module whose classes the converter builds: ``manim._native`` (objects
+#: handed to the native renderer) or :mod:`.wire` (sent as packets). Set by
+#: :meth:`Converter.root` for the converter at work (prototype).
+native: Any = manim._native
 from manim.renderer._lighting import is_lit, linear_to_srgb
 from manim.renderer._mesh import NormalAccumulator
 from manim.renderer._paint import lit_color
@@ -293,7 +300,9 @@ class Converter:
     after the next one.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, objects: Any = None) -> None:
+        #: What the native render objects are built with (see ``native``).
+        self.objects = manim._native if objects is None else objects
         self._current: dict[int, tuple[Any, list[Any], tuple[float, float] | None]] = {}
         self._previous: dict[
             int, tuple[Any, list[Any], tuple[float, float] | None]
@@ -316,6 +325,8 @@ class Converter:
         by uid, the uid of the view whose picture it shows and the shape's width
         and height.
         """
+        global native
+        native = self.objects
         self._lighting = (config.camera, config.lights, config.ambient)
         self._point_config = config
         self._previous, self._current = self._current, {}

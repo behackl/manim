@@ -7,9 +7,9 @@ objects made for a snapshot are kept while the snapshot's field versions stay
 the same (:class:`Converter`): an unchanged mobject gives the very same native
 objects, which the native resolver skips (it compares them by identity).
 
-Paints (:mod:`manim.appearance.paint`) become native fills and strokes: one colour, or a
+Paints (:mod:`manim.appearance.paint`) become native fills and strokes: one color, or a
 gradient's stops spread over the path's points. Lit paths (:class:`.PbrMaterial`) are
-drawn in the one colour the other renderers give them (:func:`.lit_color`).
+drawn in the one color the other renderers give them (:func:`.lit_color`).
 Meshes get a native PBR material from their own; the frame's lights become
 native point lights in the same units, and its ambient light the native
 ambient light (no default lights: without lights, nothing is shaded).
@@ -19,7 +19,7 @@ with the shapes in painter's order. A cloud's points are sent once; moving it
 sends only its transform (:attr:`.RNode.transform`).
 
 What the native renderer cannot draw yet raises :class:`.CapabilityError`:
-images, camera background images, colour fields, colors that vary across a mesh
+images, camera background images, color fields, colors that vary across a mesh
 triangle, mobjects fixed in frame or in orientation, and filled paths that do not
 lie in a plane.
 """
@@ -72,7 +72,7 @@ FACE_OUTLINES_UID = 1 << 60
 LIGHTS_UID = 1 << 59
 """Added to a light's index in the frame for its native light's uid."""
 PART_SHIFT = 32
-"""The ``i``-th part of a mobject (a colour of a mesh) adds ``i << PART_SHIFT``
+"""The ``i``-th part of a mobject (a color of a mesh) adds ``i << PART_SHIFT``
 to its uid; mobject uids stay far below it."""
 PLANE_TOLERANCE = 1e-9
 """Relative distance from a plane below which a path counts as flat."""
@@ -87,7 +87,7 @@ _NO_COLOR.flags.writeable = False
 
 
 class ToneMap(enum.Enum):
-    """How the native renderer maps lit 3D colours to the screen (the
+    """How the native renderer maps lit 3D colors to the screen (the
     TONE_MAP_* values of its shaders).
     """
 
@@ -155,7 +155,7 @@ class _NativeConfig:
     camera: _NativeCamera
     camera_views: tuple[_NativeView, ...]
     options: NativeOptions
-    #: The frame's ambient light, as a colour (linear RGB, see
+    #: The frame's ambient light, as a color (linear RGB, see
     #: :attr:`.RenderConfig.ambient`) of intensity 1.
     ambient_rgb: tuple[float, float, float] = (0.0, 0.0, 0.0)
     ambient_intensity: float = 1.0
@@ -388,7 +388,7 @@ class Converter:
         return [cloud]
 
     def _cloud(self, node: RNode) -> list[Any]:
-        """A :class:`.PointCloud` as a native one. Its data (points, colours,
+        """A :class:`.PointCloud` as a native one. Its data (points, colors,
         sizes) is sent when it changes; a new look, opacity, shown range or
         placement makes a node sharing the data sent before.
         """
@@ -475,7 +475,7 @@ def _lit(
     lights: Sequence[LightState],
     ambient: Sequence[float],
 ) -> np.ndarray | None:
-    """The one colour of a lit path's fill, as the other renderers draw it."""
+    """The one color of a lit path's fill, as the other renderers draw it."""
     if not isinstance(node.payload, RPath):
         return None
     return lit_color(node, eye_point, lights, ambient, "wgpu")
@@ -483,7 +483,7 @@ def _lit(
 
 def _light(index: int, light: LightState) -> native.RPointLight:
     """A native point light for one of the frame's lights: the same units
-    (candela, inverse square falloff); the native colour is sRGB.
+    (candela, inverse square falloff); the native color is sRGB.
     """
     rgb = linear_to_srgb(np.clip(np.asarray(light.rgb, dtype=float), 0, None))
     return native.RPointLight(
@@ -532,7 +532,7 @@ _STYLE_SLOTS = ("fill", "stroke", "background_stroke")
 
 
 def _style_key(node: RNode) -> tuple[Any, ...]:
-    """What a path's native style depends on: the colours of solid paints (so a
+    """What a path's native style depends on: the colors of solid paints (so a
     moving mobject keeps its native fill and strokes), and the slot version of
     other paints (a gradient's stops are spread over the points, so they follow
     the geometry too).
@@ -555,7 +555,7 @@ def _style_key(node: RNode) -> tuple[Any, ...]:
 
 class _Style:
     """The native fill, stroke and background stroke of a path; ``lit`` is the
-    one colour of a lit path's fill.
+    one color of a lit path's fill.
     """
 
     __slots__ = ("background", "fill", "filled", "stroke")
@@ -632,7 +632,7 @@ def _path_nodes(uid: int, path: RPath, style: _Style) -> list[Any]:
 
 
 def _colours(paint: RPaint, points: np.ndarray) -> np.ndarray:
-    """A paint as native colours: one RGBA colour, or one per point of the path
+    """A paint as native colors: one RGBA color, or one per point of the path
     (a gradient's stops at the points' positions along it, as the other
     renderers draw it between its start and end).
     """
@@ -704,7 +704,7 @@ def _mesh_nodes(
     mesh: RMesh,
     accumulators: dict[int, NormalAccumulator] | None = None,
 ) -> list[Any]:
-    """One RShape3D per colour of the mesh (a material has one colour), and the
+    """One RShape3D per color of the mesh (a material has one color), and the
     outlines of its faces.
     """
     rgbas = np.asarray(mesh.rgbas, dtype=float)
@@ -731,7 +731,7 @@ def _mesh_nodes(
     for index, (rgba, part) in enumerate(parts):
         data = native.MeshData(points, part.ravel(), normals, uvs=uvs)
         if pbr is None:
-            # UnlitMaterial: the base colour as emitted light only.
+            # UnlitMaterial: the base color as emitted light only.
             material = native.PbrMaterial(
                 base_color=(0.0, 0.0, 0.0),
                 opacity=float(rgba[3]),
@@ -762,8 +762,8 @@ def _mesh_nodes(
 def _triangles_by_colour(
     rgbas: np.ndarray, triangles: np.ndarray
 ) -> list[tuple[np.ndarray, np.ndarray]]:
-    """The triangles of a mesh with a colour per vertex, grouped by colour; each
-    triangle's three vertices must have the same colour (as on the faces of a
+    """The triangles of a mesh with a color per vertex, grouped by color; each
+    triangle's three vertices must have the same color (as on the faces of a
     checkerboard surface).
     """
     corner_colours = rgbas[triangles]
@@ -777,7 +777,7 @@ def _triangles_by_colour(
 
 def _face_outlines(uid: int, mesh: RMesh, points: np.ndarray) -> list[Any]:
     """The outlines of the mesh's faces, each a closed path of straight curves:
-    one RCurve3D per outline colour (one for all faces, or one per face).
+    one RCurve3D per outline color (one for all faces, or one per face).
     """
     faces = np.asarray(mesh.faces, dtype=np.int64)
     if len(faces) == 0:

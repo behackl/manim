@@ -214,7 +214,7 @@ class RPointLook(NamedTuple):
     max_pixels: float = 256.0
     #: ``"over"`` (alpha blending, in index order), ``"add"`` or ``"max"``.
     blend: str = "over"
-    #: Additive counts in a float target, coloured by ``density_ramp``.
+    #: Additive counts in a float target, colored by ``density_ramp``.
     density: bool = False
     #: RGBA stops from no density to the most (``density_scale`` maps counts
     #: onto them: ``"linear"``, ``"log"`` or ``"normalized"``).
@@ -359,7 +359,7 @@ class RNode(NamedTuple):
     #: Its version is the ``"transform"`` slot.
     transform: np.ndarray | None = None
     #: Multiplies the opacity of everything the node draws, at drawing time (the
-    #: payload's colours do not include it). Only point clouds set it so far; for
+    #: payload's colors do not include it). Only point clouds set it so far; for
     #: every other payload it is 1.
     alpha: float = 1.0
 

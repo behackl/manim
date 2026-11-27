@@ -224,7 +224,7 @@ def test_discs_and_squares_are_drawn_alike_on_cairo_and_opengl(renderer, look):
 
 @RENDERERS
 def test_opacity_multiplies_the_colour_alpha_at_drawing(renderer):
-    # A point of colour alpha 0.5 in a cloud of opacity 0.5: alpha 0.25 over black.
+    # A point of color alpha 0.5 in a cloud of opacity 0.5: alpha 0.25 over black.
     def centre(opacity):
         cloud = PointCloud(
             np.zeros((1, 3)),
@@ -303,7 +303,7 @@ def test_opengl_uploads_shared_arrays_once():
         for copy in copies:
             copy.shift(UP).set_opacity(0.5)
         renderer.render(*builder.build(Camera(), copies))
-        # Positions and colours once each (and the shared constant size).
+        # Positions and colors once each (and the shared constant size).
         assert first == 3
         assert clouds.uploaded == first
 
@@ -311,7 +311,7 @@ def test_opengl_uploads_shared_arrays_once():
 @pytest.mark.parametrize("renderer", ["opengl"])
 def test_density_counts_stay_exact_up_to_many_overlaps(renderer):
     # Coincident points, linear scale up to 10^5: 1, 10^2, 10^4 and 10^5 points are
-    # told apart, and 10^5 reaches the last colour, 5 * 10^4 the middle one (a half
+    # told apart, and 10^5 reaches the last color, 5 * 10^4 the middle one (a half
     # float target would stop changing at 2048, or clamp at 65504).
     from manim.mobject.types.point_cloud import _DEFAULT_DENSITY_COLORS
     from manim.utils.color import ManimColor

@@ -44,7 +44,7 @@ class WgpuRenderer:
     """A renderer drawing with the native wgpu renderer (``manim._native``).
 
     Experimental. It draws paths, meshes, point clouds, camera views and mobjects
-    fixed in the frame; images, colour fields, camera background images, density
+    fixed in the frame; images, color fields, camera background images, density
     point clouds and mobjects with a fixed orientation raise
     :class:`~manim.renderer.protocol.CapabilityError`. Made by the
     :class:`~manim.renderer.backends.Wgpu` factory.

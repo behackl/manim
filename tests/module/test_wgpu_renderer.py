@@ -134,7 +134,7 @@ def test_paints_become_native_colours():
     pixels = _pixels(WgpuRenderer, [gradient])
     cairo = _pixels(CairoRenderer, [gradient])
     middle = pixels[H // 2, W // 2 - 30 : W // 2 + 30, :3]
-    # A gradient: the colours change across the square, as Cairo draws it.
+    # A gradient: the colors change across the square, as Cairo draws it.
     assert np.ptp(middle, axis=0).max() > 30
     assert np.abs(pixels[H // 2, W // 2] - cairo[H // 2, W // 2]).max() <= 12
 
@@ -267,13 +267,13 @@ def _cloud(points, rgbas, width=4):
 
 
 def _differing(wgpu, opengl, by=8):
-    """The fraction of pixels whose colours differ by more than ``by`` levels."""
+    """The fraction of pixels whose colors differ by more than ``by`` levels."""
     return (np.abs(wgpu[..., :3] - opengl[..., :3]).max(-1) > by).mean()
 
 
 @pytest.mark.parametrize("alpha", [1.0, 0.6])
 def test_point_clouds_are_drawn_as_on_opengl(alpha):
-    # Overlapping squares in many colours, opaque or translucent: drawn in the
+    # Overlapping squares in many colors, opaque or translucent: drawn in the
     # cloud's order, blended as OpenGL blends them.
     from manim.renderer.opengl.renderer import OpenGLRenderer
 
@@ -297,7 +297,7 @@ def test_point_clouds_are_drawn_in_painters_order_with_shapes(alpha):
     points = np.c_[np.random.default_rng(1).uniform(-6, 6, (2000, 2)), np.zeros(2000)]
     back = Square(4, color=RED, fill_opacity=1).shift(2 * LEFT)
     front = Square(4, color=BLUE, fill_opacity=alpha).shift(2 * RIGHT)
-    # One colour for every point.
+    # One color for every point.
     scene = [back, _cloud(points, [[0.2, 1, 0.4, alpha]], width=6), front]
     wgpu, opengl = _pixels(WgpuRenderer, scene), _pixels(OpenGLRenderer, scene)
     assert _differing(wgpu, opengl) < 0.002
@@ -318,7 +318,7 @@ def test_point_clouds_become_one_native_cloud():
     (made,) = [child for child in root.children if child.uid == cloud.uid]
     assert isinstance(made, native.RPointCloud)
     np.testing.assert_array_equal(made.positions, cloud.points.astype(np.float32))
-    # One colour for every point: sent once.
+    # One color for every point: sent once.
     np.testing.assert_array_equal(made.colors, [[1, 0, 0, 1]])
     assert made.size == 4
 
@@ -428,7 +428,7 @@ def test_a_moving_point_cloud_is_drawn_where_it_is():
 
 
 def test_native_point_clouds_fade_with_their_node(monkeypatch):
-    # The node's alpha (a group's fade) multiplies the points' colours.
+    # The node's alpha (a group's fade) multiplies the points' colors.
     import manim.renderer.wgpu.convert as convert
 
     make = convert._points_node

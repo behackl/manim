@@ -1,7 +1,7 @@
 #version 330
 
 // Point clouds (RPointCloud): one instanced quad per point. Per point (instance
-// attributes): position, colour, size; per cloud (uniforms): placement, opacity
+// attributes): position, color, size; per cloud (uniforms): placement, opacity
 // and look. The quad faces the camera and is `size` across, in scene units or in
 // pixels, kept within min_pixels and max_pixels.
 

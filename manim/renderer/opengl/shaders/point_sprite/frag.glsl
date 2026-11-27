@@ -2,7 +2,7 @@
 
 // What a point looks like (RPointLook): an antialiased disc, a square of whole
 // pixels, a shaded sphere or a soft gaussian splat; with an outline ring and a
-// glow. Colours are straight alpha; the cloud's opacity multiplies them.
+// glow. Colors are straight alpha; the cloud's opacity multiplies them.
 
 in vec4 v_color;
 in vec2 v_uv;

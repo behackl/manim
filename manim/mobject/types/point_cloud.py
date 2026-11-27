@@ -3,7 +3,7 @@ lit sphere or a soft splat.
 
 A :class:`PointCloud` keeps three things apart, as graphics engines do:
 
-- its **data**: points where they were made, colours or values, sizes. These are
+- its **data**: points where they were made, colors or values, sizes. These are
   read-only arrays, shared by copies, so a renderer can upload each once;
 - its **look**: keywords such as ``shape``, ``size_units`` and ``blend`` (see
   :meth:`PointCloud.set_point_style`);
@@ -143,7 +143,7 @@ class _PointStyle:
         return style
 
     def interpolate(self, other: _PointStyle, alpha: float) -> _PointStyle:
-        """Between two looks: numbers and colours blend, choices switch at the end."""
+        """Between two looks: numbers and colors blend, choices switch at the end."""
         if alpha <= 0 or self == other:
             return self
         if alpha >= 1:
@@ -187,10 +187,10 @@ class PointCloud(_MatrixPlaced):
     points
         The points, shape ``(n, 3)`` (or ``(n, 2)``: ``z`` is 0).
     color
-        One colour for every point, or one per point (``(n, 3)`` or ``(n, 4)`` RGB(A)
-        values in ``[0, 1]``, or a list of colours).
+        One color for every point, or one per point (``(n, 3)`` or ``(n, 4)`` RGB(A)
+        values in ``[0, 1]``, or a list of colors).
     values, value_colors
-        Instead of ``color``: one number per point, coloured by ``value_colors``
+        Instead of ``color``: one number per point, colored by ``value_colors``
         (a :class:`~.ValueColors`; by default blue to white to red over the values'
         range).
     size
@@ -212,9 +212,9 @@ class PointCloud(_MatrixPlaced):
         Points are drawn no smaller and no larger than these, in pixels.
     blend
         ``"over"`` (the default; points cover what is behind, in index order),
-        ``"add"`` (colours add up: overlapping points glow) or ``"max"``.
+        ``"add"`` (colors add up: overlapping points glow) or ``"max"``.
     density
-        Count overlapping points instead and colour the count by
+        Count overlapping points instead and color the count by
         ``density_colors`` (from none to ``density_max`` points), with
         ``density_scale`` ``"log"`` (the default), ``"linear"`` or ``"normalized"``
         (by the frame's largest count). Shows the structure of very dense clouds.
@@ -225,15 +225,15 @@ class PointCloud(_MatrixPlaced):
     """
 
     _local = "local_points"
-    # The colours mapped from values are kept until values or mapping change.
+    # The colors mapped from values are kept until values or mapping change.
     _shared_on_copy = frozenset({"_placed", "_support", "_mapped"})
     _hash_excluded_attributes = frozenset({"_placed", "_support", "_mapped"})
     local_points: ArrayField[np.ndarray] = _PlacementField(np.float64)
     points = _PlacedPoints("local_points")
-    #: ``(n, 4)`` colours, or empty: every point is :attr:`base_color`.
+    #: ``(n, 4)`` colors, or empty: every point is :attr:`base_color`.
     colors: ArrayField[np.ndarray] = ArrayField(np.float64)
     base_color: ArrayField[np.ndarray] = ArrayField(np.float64)
-    #: ``(n,)`` values coloured by :attr:`value_colors`, or empty.
+    #: ``(n,)`` values colored by :attr:`value_colors`, or empty.
     values: ArrayField[np.ndarray] = ArrayField(np.float64)
     value_colors: Field[ValueColors | None] = Field()
     #: ``(n,)`` diameters, or empty: every point is :attr:`base_size`.
@@ -305,7 +305,7 @@ class PointCloud(_MatrixPlaced):
     # Data
 
     def set_points(self, points: Point3DLike_Array) -> Self:
-        """Replace the points (and reset the placement). Per-point colours, values
+        """Replace the points (and reset the placement). Per-point colors, values
         and sizes must still match their number.
         """
         array = np.asarray(points, dtype=float)
@@ -330,8 +330,8 @@ class PointCloud(_MatrixPlaced):
         color: ParsableManimColor | Sequence[ParsableManimColor] | np.ndarray = WHITE,
         family: bool = True,
     ) -> Self:
-        """One colour for every point, or one per point (``(n, 3)``/``(n, 4)``
-        values, or a list of colours as long as the points).
+        """One color for every point, or one per point (``(n, 3)``/``(n, 4)``
+        values, or a list of colors as long as the points).
         """
         if isinstance(color, np.ndarray) and color.ndim == 2:
             rgba = np.asarray(color, dtype=float)
@@ -362,8 +362,8 @@ class PointCloud(_MatrixPlaced):
         values: Sequence[float] | np.ndarray,
         value_colors: ValueColors | None = None,
     ) -> Self:
-        """Colour each point by a number: ``value_colors`` (by default blue, white
-        and red over the values' range) turns numbers into colours.
+        """Color each point by a number: ``value_colors`` (by default blue, white
+        and red over the values' range) turns numbers into colors.
         """
         array = np.asarray(values, dtype=float).reshape(-1)
         self._check_length("values", array)
@@ -376,7 +376,7 @@ class PointCloud(_MatrixPlaced):
             )
         self.values, self.value_colors = array, value_colors
         self.colors = np.zeros((0, 4))
-        # Mapped now, so copies made from here on share the mapped colours.
+        # Mapped now, so copies made from here on share the mapped colors.
         self._drawn_colors()
         return self
 
@@ -415,7 +415,7 @@ class PointCloud(_MatrixPlaced):
         return self
 
     def match_style(self, other: PointCloud) -> Self:
-        """Look like ``other`` (its style keywords; not its colours or sizes)."""
+        """Look like ``other`` (its style keywords; not its colors or sizes)."""
         self.point_style = other.point_style
         return self
 
@@ -424,14 +424,14 @@ class PointCloud(_MatrixPlaced):
         return dataclasses.asdict(self.point_style)
 
     def point_colors(self) -> np.ndarray:
-        """The colour of every point, ``(n, 4)``, before ``opacity``."""
+        """The color of every point, ``(n, 4)``, before ``opacity``."""
         colors = self._drawn_colors()
         if colors is not None:
             return colors
         return np.repeat(self.base_color[None], len(self.local_points), axis=0)
 
     def _drawn_colors(self) -> np.ndarray | None:
-        """The per-point colours renderers get (read-only, kept while values and
+        """The per-point colors renderers get (read-only, kept while values and
         mapping stay), or ``None`` when every point is :attr:`base_color`.
         """
         if len(self.colors):

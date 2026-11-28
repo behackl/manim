@@ -66,6 +66,17 @@
   </section>
 </main>
 
+<script>
+  // MathJax typesets MathTex/Tex (manim_web's install_math): SVG output with
+  // the glyphs as paths (no font cache), \cssId for MathTex's parts, and
+  // textmacros for $...$ inside Tex.
+  window.MathJax = {
+    tex: { packages: { "[+]": ["html", "textmacros"] } },
+    svg: { fontCache: "none" },
+    startup: { typeset: false },
+  };
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg-full.js" defer></script>
 <script type="module">
 import { EditorView, basicSetup } from "https://esm.sh/codemirror@6.0.2";
 import { keymap } from "https://esm.sh/@codemirror/view@6";
@@ -108,6 +119,35 @@ class Hello(Scene):
         for n in range(1, 16):
             self.play(Transform(counter, Text(str(n * n), font_size=96).to_edge(DOWN)),
                       run_time=0.12)
+        self.wait()
+`,
+  "Equations": String.raw`from manim import *
+
+class Equations(Scene):
+    def construct(self):
+        # Solving a quadratic: TransformMatchingTex moves the parts both
+        # equations share (the same TeX) and fades the others.
+        steps = [
+            MathTex("a", "x^2", "+", "b", "x", "+", "c", "=", "0"),
+            MathTex("x^2", "+", r"\frac{b}{a}", "x", "+", r"\frac{c}{a}", "=", "0"),
+            MathTex("x^2", "+", r"\frac{b}{a}", "x", "=", "-", r"\frac{c}{a}"),
+            MathTex(r"\left(x + \frac{b}{2a}\right)^2", "=", r"\frac{b^2 - 4ac}{4a^2}"),
+            MathTex("x", "=", r"\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}"),
+        ]
+        for step in steps:
+            step.scale(1.3)
+            for tex, color in {"a": BLUE, "b": TEAL, "c": PINK}.items():
+                step.set_color_by_tex(tex, color)
+        title = Tex(r"Solving $ax^2 + bx + c = 0$").to_edge(UP)
+        self.play(Write(title))
+        self.play(Write(steps[0]))
+        for before, after in zip(steps, steps[1:]):
+            self.wait(0.5)
+            self.play(TransformMatchingTex(before, after), run_time=1.2)
+        box = SurroundingRectangle(steps[-1], color=YELLOW, buff=0.25)
+        self.play(Create(box))
+        euler = MathTex(r"e^{i\pi} + 1 = 0", font_size=72).next_to(box, DOWN, buff=0.8)
+        self.play(FadeIn(euler, shift=UP * 0.3), euler.animate.set_color(ORANGE))
         self.wait()
 `,
   "Graph with an updater": `from manim import *
@@ -369,6 +409,11 @@ import micropip
 await micropip.install(["click>=8.5", "cloup", "svgelements", "isosurfaces", "screeninfo"], reinstall=True)
 `);
 status("loading manim…");
+await MathJax.startup.promise;
+window.manimTexToSvg = (tex, display) => {
+  const node = MathJax.tex2svg(tex, { display: !!display });
+  return node.querySelector("svg").outerHTML;
+};
 const zip = await (await fetch("manim-src.zip")).arrayBuffer();
 pyodide.unpackArchive(zip, "zip", { extractDir: "/home/pyodide/site" });
 // Text: manim-text (Rust) as a Pyodide wheel, and Inter (OFL) to lay out with.
@@ -387,6 +432,8 @@ import browser_shims; browser_shims.install()
 import tqdm; tqdm.tqdm.monitor_interval = 0
 import manim, manim_web
 browser_shims.install_text(["/tmp/Inter.ttf", "/tmp/Inter-Italic.ttf"])
+import js
+browser_shims.install_math(js.manimTexToSvg)
 `);
 const ready = ((performance.now() - t0) / 1000).toFixed(1);
 let current = { scene: "", summary: "" };

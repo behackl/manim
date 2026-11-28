@@ -3,7 +3,9 @@
 //! each file at most once per shader.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Mutex;
 
 use crate::error::{Error, Result};
 use crate::gpu::shaders;
@@ -130,7 +132,13 @@ impl Memory {
 /// The process's devices, made on first use, one per kind of GPU and
 /// memory use asked for (see `Gpu::shared`).
 type SharedGpus = Vec<((wgpu::PowerPreference, Memory), Arc<Gpu>)>;
+#[cfg(not(target_arch = "wasm32"))]
 static SHARED: Mutex<SharedGpus> = Mutex::new(Vec::new());
+// A page's GPU objects stay on the thread that made them.
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static SHARED_WEB: std::cell::RefCell<SharedGpus> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 impl Gpu {
     /// The device every renderer of this process that asks for this kind
@@ -140,25 +148,58 @@ impl Gpu {
     /// `LowPower` an integrated one (when the dedicated one is busy, or to
     /// save power); whichever there is when there is only one.
     pub fn shared(preference: wgpu::PowerPreference, memory: Memory) -> Result<Arc<Gpu>> {
-        let mut shared = SHARED.lock().expect("not poisoned");
         let kind = (preference, memory);
-        if let Some((_, gpu)) = shared.iter().find(|(other, _)| *other == kind) {
-            return Ok(gpu.clone());
-        }
-        let gpu = Arc::new(Gpu::create(preference, memory)?);
-        shared.push((kind, gpu.clone()));
-        Ok(gpu)
+        let find_or_make = |shared: &mut SharedGpus| {
+            if let Some((_, gpu)) = shared.iter().find(|(other, _)| *other == kind) {
+                return Ok(gpu.clone());
+            }
+            #[allow(clippy::arc_with_non_send_sync)]
+            let gpu = Arc::new(Gpu::create(preference, memory)?);
+            shared.push((kind, gpu.clone()));
+            Ok(gpu)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        return find_or_make(&mut SHARED.lock().expect("not poisoned"));
+        #[cfg(target_arch = "wasm32")]
+        return SHARED_WEB.with(|shared| find_or_make(&mut shared.borrow_mut()));
+    }
+
+    /// Makes the device `shared` hands out for this kind of GPU and memory
+    /// use, without blocking: a browser cannot wait, so a page makes its
+    /// device this way before the first frame.
+    pub async fn prepare(preference: wgpu::PowerPreference, memory: Memory) -> Result<()> {
+        #[allow(clippy::arc_with_non_send_sync)]
+        let gpu = Arc::new(Gpu::create_async(preference, memory).await?);
+        let kind = (preference, memory);
+        #[cfg(not(target_arch = "wasm32"))]
+        SHARED.lock().expect("not poisoned").push((kind, gpu));
+        #[cfg(target_arch = "wasm32")]
+        SHARED_WEB.with(|shared| shared.borrow_mut().push((kind, gpu)));
+        Ok(())
     }
 
     /// A device of the GPU `preference` chooses, with
     /// `indirect-first-instance` (draws select their instance records with
     /// it).
     pub fn create(preference: wgpu::PowerPreference, memory: Memory) -> Result<Gpu> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (preference, memory);
+            Err(Error::Gpu(
+                "in a browser, the GPU is made with Gpu::prepare before the first frame".into(),
+            ))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        pollster::block_on(Gpu::create_async(preference, memory))
+    }
+
+    pub async fn create_async(preference: wgpu::PowerPreference, memory: Memory) -> Result<Gpu> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: preference,
             ..Default::default()
-        }))
+        })
+        .await
         .map_err(|error| Error::Gpu(format!("no GPU adapter: {error}")))?;
         // first_instance in indirect draws selects the per-draw instance
         // records; shadow maps have a stencil (SHADOW_FORMAT).
@@ -192,13 +233,14 @@ impl Gpu {
         // The allocator keeps the blocks it reserved after the renderer
         // that needed them is gone, so their size decides what a process
         // holds (Memory).
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("manim"),
             required_features: features,
             required_limits: adapter.limits(),
             memory_hints: memory.hints(),
             ..Default::default()
-        }))
+        })
+        .await
         .map_err(|error| {
             // The usual cause is a GPU whose memory other processes hold.
             let hint = match memory {
@@ -239,11 +281,16 @@ impl Gpu {
         filename: &str,
         replacements: &[(&str, &str)],
     ) -> Result<wgpu::ShaderModule> {
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = self.shader(filename, replacements)?;
-        match pollster::block_on(scope.pop()) {
-            None => Ok(module),
-            Some(error) => Err(Error::Shader(format!("{filename}: {error}"))),
+        #[cfg(target_arch = "wasm32")]
+        return self.shader(filename, replacements);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let module = self.shader(filename, replacements)?;
+            match pollster::block_on(scope.pop()) {
+                None => Ok(module),
+                Some(error) => Err(Error::Shader(format!("{filename}: {error}"))),
+            }
         }
     }
 

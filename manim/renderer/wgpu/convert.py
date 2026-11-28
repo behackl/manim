@@ -36,12 +36,15 @@ import quaternion
 
 from . import wire
 
-import manim._native
+try:
+    import manim._native as _native_module
+except ImportError:  # no native module (a browser): packets only
+    _native_module = wire
 
 #: The module whose classes the converter builds: ``manim._native`` (objects
 #: handed to the native renderer) or :mod:`.wire` (sent as packets). Set by
 #: :meth:`Converter.root` for the converter at work (prototype).
-native: Any = manim._native
+native: Any = _native_module
 from manim.renderer._lighting import is_lit, linear_to_srgb
 from manim.renderer._mesh import NormalAccumulator
 from manim.renderer._paint import lit_color
@@ -302,7 +305,7 @@ class Converter:
 
     def __init__(self, objects: Any = None) -> None:
         #: What the native render objects are built with (see ``native``).
-        self.objects = manim._native if objects is None else objects
+        self.objects = _native_module if objects is None else objects
         self._current: dict[int, tuple[Any, list[Any], tuple[float, float] | None]] = {}
         self._previous: dict[
             int, tuple[Any, list[Any], tuple[float, float] | None]

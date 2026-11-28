@@ -29,7 +29,7 @@ from manim.renderer.protocol import (
 from manim.renderer.wgpu import wire
 from manim.renderer.wgpu.convert import Converter, NativeOptions, native_config
 
-__all__ = ["run"]
+__all__ = ["Live", "run", "start_live"]
 
 
 class _NoPixels:
@@ -149,6 +149,8 @@ def run(
             scene._get_manager()._add_listener(_EveryFrame())
             scene.render()
             renderer = scene.renderer
+        global _last_scene
+        _last_scene = (scene, sink, width, height)
         return {
             "scene": chosen.__name__,
             "frames": renderer.frames,
@@ -157,3 +159,125 @@ def run(
         }
     except Exception:
         return {"error": traceback.format_exc(limit=-6)}
+
+
+# -- interactive mode ---------------------------------------------------------------
+
+#: The scene of the last run, its sink and size: interactive mode goes on from
+#: where its animation ended.
+_last_scene: tuple[Any, Callable[[bytes], None], int, int] | None = None
+
+#: Browser key names to the codes manim's key handlers get (pyglet's, as in the
+#: OpenGL preview window): characters by their code point.
+_SPECIAL_KEYS = {"Shift": 65505, "Control": 65507, "Alt": 65513, "Meta": 65511,
+                 "ArrowLeft": 65361, "ArrowUp": 65362, "ArrowRight": 65363,
+                 "ArrowDown": 65364, "Enter": 65293, "Escape": 65307,
+                 "Backspace": 65288, "Tab": 65289, " ": 32}  # fmt: skip
+_BUTTONS = {0: 1, 1: 2, 2: 4}  # DOM button -> pyglet's LEFT, MIDDLE, RIGHT
+_BUTTON_NAMES = {0: "LEFT", 1: "MOUSE", 2: "RIGHT"}
+
+
+class _Keys:
+    """The live preview manim's handlers ask for held keys (``pressed_keys``)."""
+
+    def __init__(self) -> None:
+        self.pressed_keys: set[int] = set()
+
+
+class Live:
+    """A rendered scene kept running: each :meth:`step` hands the canvas's input
+    to the scene's handlers (``on_mouse_motion``, ``on_mouse_drag``,
+    ``on_mouse_press``, ``on_mouse_scroll``, ``on_key_press``, ...), advances its
+    updaters by ``dt`` and draws one frame (a packet to the sink).
+    """
+
+    def __init__(self, scene: Any, sink: Callable[[bytes], None], width: int, height: int):
+        self.scene = scene
+        self.width, self.height = width, height
+        self.keys = _Keys()
+        # The scene asks for its preview for held keys (shift pans the camera).
+        self._manager = scene._get_manager()
+        scene._preview = lambda: self.keys
+        # A fresh renderer: the player starts over from this frame.
+        self.renderer = PacketRenderer(sink, NativeOptions(msaa_samples=4))
+        self.buttons = 0
+        self.time = 0.0
+
+    def _point(self, x: float, y: float, relative: bool = False) -> np.ndarray:
+        """The scene point at canvas pixel ``(x, y)`` (origin top left), or the
+        scene offset of a move by that many pixels; as the OpenGL preview window
+        does, in the camera's frame (its plane for a 3D camera).
+        """
+        camera = self.scene.camera
+        width, height = camera.frame_width, camera.frame_height
+        offset = np.array([x / self.width * width, -y / self.height * height, 0.0])
+        if relative:
+            return offset
+        center = np.asarray(camera.frame_center, dtype=float)
+        return center + offset + np.array([-width / 2, height / 2, 0.0])
+
+    def _key(self, key: str) -> int | None:
+        if key in _SPECIAL_KEYS:
+            return _SPECIAL_KEYS[key]
+        return ord(key.lower()) if len(key) == 1 else None
+
+    def handle(self, event: dict[str, Any]) -> None:
+        scene, kind = self.scene, event["type"]
+        if kind in ("move", "drag"):
+            point = self._point(event["x"], event["y"])
+            delta = self._point(event["dx"], event["dy"], relative=True)
+            if self.buttons:
+                # Relative moves of drags are in fractions of the frame, as the
+                # orbit controls expect (window.py passes pixels / size).
+                fraction = np.array([event["dx"] / self.width, -event["dy"] / self.height, 0.0])
+                scene.on_mouse_drag(point, fraction, self.buttons, 0)
+            else:
+                scene.on_mouse_motion(point, delta)
+        elif kind == "down":
+            self.buttons |= _BUTTONS.get(event["button"], 1)
+            scene.on_mouse_press(self._point(event["x"], event["y"]),
+                                 _BUTTON_NAMES.get(event["button"], "LEFT"), 0)
+        elif kind == "up":
+            self.buttons &= ~_BUTTONS.get(event["button"], 1)
+            release = getattr(scene, "on_mouse_release", None)
+            if release is not None:
+                release(self._point(event["x"], event["y"]),
+                        _BUTTON_NAMES.get(event["button"], "LEFT"), 0)
+        elif kind == "wheel":
+            # A wheel notch is ~100 browser pixels; manim's zoom (arctan of the
+            # offset) is made for pyglet's offsets of a frame fraction per notch.
+            offset = float(np.clip(-event["dy"] / 2000.0, -0.08, 0.08))
+            scene.on_mouse_scroll(self._point(event["x"], event["y"]),
+                                  np.array([0.0, offset, 0.0]))
+        elif kind in ("keydown", "keyup"):
+            code = self._key(event["key"])
+            if code is None:
+                return
+            if kind == "keydown":
+                self.keys.pressed_keys.add(code)
+                scene.on_key_press(code, 0)
+            else:
+                self.keys.pressed_keys.discard(code)
+                scene.on_key_release(code, 0)
+
+    def step(self, dt: float, events: list[dict[str, Any]]) -> dict[str, Any]:
+        """Handle ``events``, advance the scene by ``dt`` seconds, draw a frame."""
+        try:
+            for event in events:
+                self.handle(event)
+            scene = self.scene
+            scene.update_mobjects(dt)
+            scene.update_self(dt)
+            self.time += dt
+            self.renderer.render(*self._manager._frame())
+            return {"ok": True}
+        except Exception:
+            return {"error": traceback.format_exc(limit=-6)}
+
+
+def start_live() -> Live | dict[str, Any]:
+    """Interactive mode for the scene of the last :func:`run`."""
+    if _last_scene is None:
+        return {"error": "Run a scene first."}
+    scene, sink, width, height = _last_scene
+    return Live(scene, sink, width, height)

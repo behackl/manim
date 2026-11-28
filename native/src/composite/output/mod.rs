@@ -118,6 +118,34 @@ impl Output {
         })
     }
 
+    /// Finish `frame` (linear, premultiplied) into `target`, a texture of
+    /// `format` (a canvas's): sRGB values, straight alpha, as the RGBA
+    /// read back. Nothing is read back.
+    pub fn present(
+        &mut self,
+        gpu: &Gpu,
+        mut encoder: wgpu::CommandEncoder,
+        frame: &wgpu::Texture,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) -> Result<()> {
+        let frame_view = frame.create_view(&Default::default());
+        let resources = [wgpu::BindingResource::TextureView(&frame_view)];
+        self.fullscreen.run(
+            gpu,
+            &mut encoder,
+            "finalize.wgsl",
+            "fs_finalize",
+            target,
+            format,
+            &resources,
+            Blend::Replace,
+            true,
+        )?;
+        gpu.queue.submit([encoder.finish()]);
+        Ok(())
+    }
+
     /// Finish frame `index` from `frame` (linear, premultiplied): convert
     /// it to the pixel format, copy it into a staging buffer, submit
     /// `encoder` and map the buffer. Waits for the oldest frame when every

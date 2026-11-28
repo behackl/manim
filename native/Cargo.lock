@@ -439,10 +439,14 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "glam",
+ "js-sys",
  "lyon_tessellation",
  "numpy",
  "pollster",
  "pyo3",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wgpu",
 ]
 

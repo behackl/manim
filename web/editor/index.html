@@ -31,6 +31,10 @@
            box-shadow: 0 6px 30px #0009; }
   #scrub { flex: 1; accent-color: var(--accent); }
   #status { font-variant-numeric: tabular-nums; font-size: 12.5px; opacity: .85; padding: 0 12px 6px; min-height: 22px; }
+  .toggle { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px;
+            background: #ffffff18; cursor: pointer; user-select: none; font-size: 13px; }
+  .toggle:has(input:checked) { background: var(--accent); }
+  canvas.live { outline: 2px solid var(--accent); outline-offset: 3px; cursor: crosshair; }
   #log { margin: 0; max-height: 28%; overflow: auto; padding: 8px 12px; font: 12px/1.4 ui-monospace, monospace;
          background: #0006; color: #ffb3c8; white-space: pre-wrap; display: none; }
 </style>
@@ -55,6 +59,7 @@
       <button id="play" class="ghost" disabled>⏸</button>
       <input id="scrub" type="range" min="0" max="0" value="0" disabled>
       <label class="kbd"><input id="loop" type="checkbox" checked> loop</label>
+      <label class="toggle"><input id="live" type="checkbox"> <span>interactive</span></label>
     </div>
     <div id="status">loading…</div>
     <pre id="log"></pre>
@@ -131,6 +136,66 @@ class Spiral(Scene):
         self.add(dots)
         self.play(t.animate.set_value(TAU), run_time=4, rate_func=linear)
 `,
+  "Interactive: drag the dot": `from manim import *
+
+# Run it, then switch on "interactive": drag the yellow dot,
+# press c to change its color, r to reset.
+class Drag(Scene):
+    def construct(self):
+        self.dot = Dot(color=YELLOW, radius=0.18)
+        plane = NumberPlane(background_line_style={"stroke_opacity": 0.4})
+        line = always_redraw(lambda: Line(ORIGIN, self.dot.get_center(), color=BLUE))
+        circle = always_redraw(lambda: Circle(
+            radius=max(np.linalg.norm(self.dot.get_center()), 0.01),
+            color=PINK, stroke_width=3))
+        self.play(Create(plane), run_time=1)
+        self.play(FadeIn(self.dot), Create(line), Create(circle))
+
+    def on_mouse_drag(self, point, d_point, buttons, modifiers):
+        self.dot.move_to(point)
+
+    def on_key_press(self, symbol, modifiers):
+        if chr(symbol) == "c":
+            self.dot.set_color(random_bright_color())
+        elif chr(symbol) == "r":
+            self.dot.move_to(ORIGIN)
+`,
+  "Interactive: orbit a surface": `from manim import *
+
+# Run it, then switch on "interactive": drag to orbit,
+# scroll to zoom, hold shift and move to pan.
+class Orbit(ThreeDScene):
+    def construct(self):
+        self.set_camera_orientation(phi=65 * DEGREES, theta=-50 * DEGREES)
+        surface = Surface(
+            lambda u, v: [u, v, 0.6 * np.sin(1.5 * u) * np.cos(1.5 * v)],
+            u_range=[-3, 3], v_range=[-3, 3], resolution=(40, 40),
+            fill_color=TEAL, material=PbrMaterial(roughness=0.3))
+        self.play(FadeIn(surface))
+`,
+  "Interactive: follow the mouse": `from manim import *
+
+# Run it, then switch on "interactive" and move the mouse.
+class Follow(Scene):
+    def construct(self):
+        n = 24
+        self.dots = VGroup(*[
+            Dot(radius=0.12 - 0.004 * i, color=interpolate_color(ORANGE, PURPLE, i / n))
+            for i in range(n)])
+        self.target = ORIGIN
+
+        def chase(group, dt):
+            lead = self.target
+            for d in group:
+                d.move_to(d.get_center() + (lead - d.get_center()) * min(1, 12 * dt))
+                lead = d.get_center()
+        self.dots.add_updater(chase)
+        self.add(self.dots)
+        self.wait(0.5)
+
+    def on_mouse_motion(self, point, d_point):
+        self.target = point
+`,
 };
 
 // -- editor --------------------------------------------------------------------
@@ -148,7 +213,9 @@ for (const name of Object.keys(EXAMPLES)) {
   option.textContent = name;
   $("examples").append(option);
 }
+let wantLive = false;
 $("examples").onchange = (e) => {
+  wantLive = /^Interactive/.test(e.target.value);
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: EXAMPLES[e.target.value] } });
   runScene();
 };
@@ -181,7 +248,77 @@ async function showFrame(index) {
   shown = index;
   $("scrub").value = String(index);
 }
+// Interactive mode: the last run's scene keeps running; every animation frame
+// its input goes to Python, which draws one packet.
+let live = null, liveEvents = [], liveLast = 0, liveTimes = [];
+function canvasPoint(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * canvas.width / r.width, y: (e.clientY - r.top) * canvas.height / r.height,
+           scale: canvas.width / r.width };
+}
+canvas.addEventListener("pointerdown", (e) => {
+  if (!live) return; canvas.setPointerCapture(e.pointerId); canvas.focus();
+  const p = canvasPoint(e); liveEvents.push({ type: "down", x: p.x, y: p.y, button: e.button });
+});
+canvas.addEventListener("pointerup", (e) => {
+  if (!live) return; const p = canvasPoint(e); liveEvents.push({ type: "up", x: p.x, y: p.y, button: e.button });
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!live) return; const p = canvasPoint(e);
+  liveEvents.push({ type: e.buttons ? "drag" : "move", x: p.x, y: p.y, dx: e.movementX * p.scale, dy: e.movementY * p.scale });
+});
+canvas.addEventListener("wheel", (e) => {
+  if (!live) return; e.preventDefault(); const p = canvasPoint(e);
+  liveEvents.push({ type: "wheel", x: p.x, y: p.y, dy: e.deltaY });
+}, { passive: false });
+canvas.addEventListener("contextmenu", (e) => { if (live) e.preventDefault(); });
+canvas.tabIndex = 0;
+for (const kind of ["keydown", "keyup"]) {
+  canvas.addEventListener(kind, (e) => {
+    if (!live || e.repeat) return; e.preventDefault(); liveEvents.push({ type: kind, key: e.key });
+  });
+}
+async function startLive() {
+  const sink = (packet) => { liveFrame = packet.toJs(); packet.destroy?.(); };
+  pyodide.globals.set("_sink", sink);
+  const made = pyodide.runPython(`
+_live = manim_web.start_live()
+_live.renderer.sink = _sink
+None if isinstance(_live, manim_web.Live) else _live["error"]`);
+  if (made) { fail(made); $("live").checked = false; return; }
+  await exclusive(resetPlayer);
+  live = pyodide.globals.get("_live");
+  liveEvents = []; liveLast = performance.now(); liveTimes = [];
+  canvas.classList.add("live"); canvas.focus();
+  $("scrub").disabled = true; $("play").disabled = true;
+}
+function stopLive() {
+  live?.destroy(); live = null;
+  canvas.classList.remove("live");
+  $("scrub").disabled = !packets.length; $("play").disabled = !packets.length;
+  exclusive(async () => { await resetPlayer(); }).then(() => { playing = true; });
+}
+let liveFrame = null;
+$("live").onchange = (e) => { e.target.checked ? startLive() : stopLive(); };
+
 async function tick(now) {
+  if (live) {
+    const dt = Math.min((now - liveLast) / 1000, 0.1); liveLast = now;
+    const events = liveEvents; liveEvents = [];
+    const t0 = performance.now();
+    const step = live.step(dt, pyodide.toPy(events)).toJs({ dict_converter: Object.fromEntries });
+    const pyMs = performance.now() - t0;
+    if (step.error) { fail(step.error); $("live").checked = false; stopLive(); }
+    else if (liveFrame) {
+      const frame = liveFrame; liveFrame = null;
+      try { await exclusive(async () => { player.render(frame); }); } catch (e) { fail(String(e)); }
+      liveTimes.push(pyMs); if (liveTimes.length > 30) liveTimes.shift();
+      const avg = liveTimes.reduce((a, b) => a + b, 0) / liveTimes.length;
+      status(`${current.scene} · interactive · Python ${avg.toFixed(1)} ms/frame · ${frame.length.toLocaleString()} B/frame`);
+    }
+    requestAnimationFrame(tick);
+    return;
+  }
   if (playing && packets.length && now - lastTick >= 1000 / 30 - 1) {
     lastTick = now;
     let next = shown + 1;
@@ -225,6 +362,7 @@ const ready = ((performance.now() - t0) / 1000).toFixed(1);
 let current = { scene: "", summary: "" };
 
 runScene = async () => {
+  if (live) { $("live").checked = false; stopLive(); }
   $("run").disabled = true;
   showLog("");
   status("running…");
@@ -253,6 +391,7 @@ runScene = async () => {
   $("scrub").disabled = false;
   $("play").disabled = false;
   playing = true; $("play").textContent = "⏸";
+  if (/^Interactive/.test($("examples").value) && wantLive) { $("live").checked = true; await startLive(); }
 };
 $("run").onclick = runScene;
 $("run").disabled = false;

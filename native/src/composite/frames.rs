@@ -161,6 +161,18 @@ impl RenderPipeline {
         background: [f32; 4],
         sub_frames: &mut [SubFrame],
     ) -> Result<()> {
+        self.render_into(index, background, sub_frames, None)
+    }
+
+    /// `render`, finished into `target` (a canvas texture's view and
+    /// format) instead of read back when given.
+    pub fn render_into(
+        &mut self,
+        index: u64,
+        background: [f32; 4],
+        sub_frames: &mut [SubFrame],
+        target: Option<(&wgpu::TextureView, wgpu::TextureFormat)>,
+    ) -> Result<()> {
         self.background = background;
         let size = (self.settings.width, self.settings.height);
         let device = self.gpu.device.clone();
@@ -239,7 +251,14 @@ impl RenderPipeline {
         let frame =
             self.compositor
                 .frame_effects(&self.gpu, &mut encoder, &accumulator, &frame_uniform)?;
-        self.output.send(&self.gpu, encoder, &frame, index)
+        match target {
+            None => self.output.send(&self.gpu, encoder, &frame, index),
+            Some((view, format)) => self.output.present(&self.gpu, encoder, &frame, view, format),
+        }
+    }
+
+    pub fn gpu(&self) -> &Gpu {
+        &self.gpu
     }
 
     /// Drop everything kept for `scene` (it is sent whole again if it

@@ -15,6 +15,7 @@
 //! `cache` holds `Memo`, the one shape every cache of the renderer has;
 //! `python` holds the Python classes of these stages.
 
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 mod cache;
@@ -22,12 +23,16 @@ mod composite;
 mod error;
 mod flat;
 mod gpu;
+#[cfg(feature = "python")]
 mod python;
 mod render;
 mod resolve;
 mod robjects;
 mod wire;
+#[cfg(feature = "web")]
+mod web;
 
+#[cfg(feature = "python")]
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("VERSION", env!("CARGO_PKG_VERSION"))?;

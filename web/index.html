@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>manim · wgpu in the browser</title>
+<style>
+  body { background: #120A24; color: #ddd; font: 14px/1.4 system-ui, sans-serif;
+         display: flex; flex-direction: column; align-items: center; margin: 24px; }
+  canvas { width: 960px; height: 540px; border-radius: 8px;
+           box-shadow: 0 8px 40px #0008; background: #000; }
+  #info { margin-top: 12px; font-variant-numeric: tabular-nums; opacity: .8; }
+  button { margin-top: 10px; background: #6C43C2; color: white; border: 0;
+           padding: 6px 14px; border-radius: 6px; cursor: pointer; }
+</style>
+</head>
+<body>
+<h2>manim's wgpu renderer · WebAssembly + WebGPU</h2>
+<canvas id="canvas" width="960" height="540"></canvas>
+<div id="info">loading…</div>
+<button id="toggle">pause</button>
+<script type="module">
+import init, { Player } from "./pkg/manim.js";
+
+const info = document.getElementById("info");
+const fail = (message) => { info.textContent = "error: " + message; console.error(message); };
+window.addEventListener("error", (e) => fail(e.message));
+window.addEventListener("unhandledrejection", (e) => fail(String(e.reason)));
+
+if (!navigator.gpu) { fail("this browser has no WebGPU"); throw new Error("no WebGPU"); }
+
+await init();
+const player = await Player.create(document.getElementById("canvas"));
+
+// frames.bin: [u32 length][packet] per frame.
+const data = new Uint8Array(await (await fetch("frames.bin")).arrayBuffer());
+const view = new DataView(data.buffer);
+const packets = [];
+for (let at = 0; at < data.length; ) {
+  const length = view.getUint32(at, true);
+  packets.push(data.subarray(at + 4, at + 4 + length));
+  at += 4 + length;
+}
+
+// The packets depend on each other (objects sent once, named later), so a
+// replay starts over with a fresh player at the first frame.
+let current = player, index = 0, playing = true, times = [];
+let last = performance.now();
+async function restart() {
+  current.free();
+  current = await Player.create(document.getElementById("canvas"));
+  index = 0;
+}
+async function tick(now) {
+  if (playing && now - last >= 1000 / 30 - 1) {
+    last = now;
+    if (index === packets.length) await restart();
+    const t0 = performance.now();
+    const kept = current.render(packets[index]);
+    times.push(performance.now() - t0);
+    if (times.length > 60) times.shift();
+    const avg = times.reduce((a, b) => a + b, 0) / times.length;
+    info.textContent = `frame ${index + 1}/${packets.length} · packet ${packets[index].length.toLocaleString()} B` +
+      ` · ${kept} objects kept · render call ${avg.toFixed(2)} ms`;
+    window.__frames = (window.__frames || 0) + 1;
+    index++;
+  }
+  requestAnimationFrame(tick);
+}
+document.getElementById("toggle").onclick = (e) => {
+  playing = !playing; e.target.textContent = playing ? "pause" : "play";
+};
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

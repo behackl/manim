@@ -91,6 +91,25 @@ class Shapes(Scene):
         self.play(square.animate.set_fill(ORANGE).scale(0.6).shift(RIGHT * 4))
         self.wait()
 `,
+  "Text": `from manim import *
+
+class Hello(Scene):
+    def construct(self):
+        title = Text("manim in the browser", font_size=64,
+                     t2c={"manim": BLUE, "browser": PINK})
+        sub = Text("text by Parley + skrifa, drawn by wgpu",
+                   font_size=30, slant=ITALIC).next_to(title, DOWN)
+        self.play(Write(title))
+        self.play(FadeIn(sub, shift=UP * 0.3))
+        # Indexing is by characters of the text, ligatures included.
+        self.play(title[0:5].animate.set_color(YELLOW))
+        counter = Text("0", font_size=96).to_edge(DOWN)
+        self.add(counter)
+        for n in range(1, 16):
+            self.play(Transform(counter, Text(str(n * n), font_size=96).to_edge(DOWN)),
+                      run_time=0.12)
+        self.wait()
+`,
   "Graph with an updater": `from manim import *
 
 class Wave(Scene):
@@ -352,11 +371,22 @@ await micropip.install(["click>=8.5", "cloup", "svgelements", "isosurfaces", "sc
 status("loading manim…");
 const zip = await (await fetch("manim-src.zip")).arrayBuffer();
 pyodide.unpackArchive(zip, "zip", { extractDir: "/home/pyodide/site" });
+// Text: manim-text (Rust) as a Pyodide wheel, and Inter (OFL) to lay out with.
+const wheel = "manim_text-0.1.0-cp311-abi3-pyemscripten_2026_0_wasm32.whl";
+pyodide.FS.writeFile("/tmp/" + wheel, new Uint8Array(await (await fetch(wheel)).arrayBuffer()));
+for (const font of ["Inter.ttf", "Inter-Italic.ttf"]) {
+  pyodide.FS.writeFile("/tmp/" + font, new Uint8Array(await (await fetch("fonts/" + font)).arrayBuffer()));
+}
+await pyodide.runPythonAsync(`
+import micropip
+await micropip.install("emfs:/tmp/${wheel}")
+`);
 pyodide.runPython(`
 import sys; sys.path.insert(0, "/home/pyodide/site")
 import browser_shims; browser_shims.install()
 import tqdm; tqdm.tqdm.monitor_interval = 0
 import manim, manim_web
+browser_shims.install_text(["/tmp/Inter.ttf", "/tmp/Inter-Italic.ttf"])
 `);
 const ready = ((performance.now() - t0) / 1000).toFixed(1);
 let current = { scene: "", summary: "" };

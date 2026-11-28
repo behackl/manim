@@ -84,3 +84,20 @@ def install() -> None:
     srt.Subtitle = Subtitle  # type: ignore[attr-defined]
     srt.compose = lambda subtitles: ""  # type: ignore[attr-defined]
     sys.modules.setdefault("srt", srt)
+
+
+def install_text(font_files: list[str], family: str = "Inter") -> list[str]:
+    """``Text`` laid out by manim-text (Rust: Parley and skrifa) from the given
+    font files; ``manim.Text`` and ``from manim import *`` get it. Returns the
+    registered families.
+    """
+    import manim
+    import manim.mobject.text.text_mobject as text_mobject
+    from manim_text import mobject
+
+    families: list[str] = []
+    for path in font_files:
+        families += mobject.register_font(path)
+    mobject.DEFAULT_FONT = family
+    manim.Text = text_mobject.Text = mobject.Text  # type: ignore[attr-defined]
+    return sorted(set(families))

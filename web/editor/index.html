@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>manim playground · Pyodide + WebGPU</title>
+<style>
+  :root { --bg: #120A24; --panel: #1b1233; --accent: #C739C3; --text: #e6e0f0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 10px 18px; display: flex; align-items: center; gap: 14px;
+           background: linear-gradient(90deg, #FF9347, #FF726A, #F143A2, #C739C3, #6C43C2, #335DCE);
+           color: white; }
+  header h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: .2px; }
+  header .sub { opacity: .9; font-size: 13px; }
+  main { flex: 1; display: grid; grid-template-columns: minmax(380px, 1fr) minmax(480px, 1.25fr);
+         gap: 14px; padding: 14px; min-height: 0; }
+  .panel { background: var(--panel); border-radius: 10px; overflow: hidden;
+           display: flex; flex-direction: column; min-height: 0; }
+  #editor { flex: 1; overflow: auto; font-size: 13.5px; }
+  .cm-editor { height: 100%; }
+  .bar { display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: #00000030; }
+  button { background: var(--accent); color: white; border: 0; padding: 6px 14px;
+           border-radius: 6px; cursor: pointer; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.ghost { background: #ffffff18; font-weight: 500; }
+  select { background: #ffffff18; color: var(--text); border: 0; padding: 5px 8px; border-radius: 6px; }
+  .kbd { opacity: .6; font-size: 12px; }
+  #stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; min-height: 0; }
+  canvas { width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: 8px; background: #000;
+           box-shadow: 0 6px 30px #0009; }
+  #scrub { flex: 1; accent-color: var(--accent); }
+  #status { font-variant-numeric: tabular-nums; font-size: 12.5px; opacity: .85; padding: 0 12px 6px; min-height: 22px; }
+  #log { margin: 0; max-height: 28%; overflow: auto; padding: 8px 12px; font: 12px/1.4 ui-monospace, monospace;
+         background: #0006; color: #ffb3c8; white-space: pre-wrap; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>manim playground</h1>
+  <span class="sub">Python in Pyodide · rendered by manim's wgpu renderer (WebAssembly + WebGPU)</span>
+</header>
+<main>
+  <section class="panel">
+    <div class="bar">
+      <button id="run" disabled>Run ▶</button>
+      <select id="examples"></select>
+      <span class="kbd">Ctrl/⌘ + Enter</span>
+    </div>
+    <div id="editor"></div>
+  </section>
+  <section class="panel">
+    <div id="stage"><canvas id="canvas" width="1280" height="720"></canvas></div>
+    <div class="bar">
+      <button id="play" class="ghost" disabled>⏸</button>
+      <input id="scrub" type="range" min="0" max="0" value="0" disabled>
+      <label class="kbd"><input id="loop" type="checkbox" checked> loop</label>
+    </div>
+    <div id="status">loading…</div>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script type="module">
+import { EditorView, basicSetup } from "https://esm.sh/codemirror@6.0.2";
+import { keymap } from "https://esm.sh/@codemirror/view@6";
+import { python } from "https://esm.sh/@codemirror/lang-python@6.2.1";
+import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3";
+import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
+import initPlayer, { Player } from "./pkg/manim.js";
+
+const $ = (id) => document.getElementById(id);
+const status = (text) => { $("status").textContent = text; };
+const showLog = (text) => { $("log").style.display = text ? "block" : "none"; $("log").textContent = text || ""; };
+
+const EXAMPLES = {
+  "Shapes and transforms": `from manim import *
+
+class Shapes(Scene):
+    def construct(self):
+        square = Square(side_length=2.5, fill_opacity=0.9).set_fill([BLUE, TEAL])
+        circle = Circle(radius=1.4, color=PINK, fill_opacity=0.6)
+        self.play(Create(square))
+        self.play(square.animate.rotate(PI / 4).shift(LEFT * 2))
+        self.play(Transform(square, circle))
+        self.play(square.animate.set_fill(ORANGE).scale(0.6).shift(RIGHT * 4))
+        self.wait()
+`,
+  "Graph with an updater": `from manim import *
+
+class Wave(Scene):
+    def construct(self):
+        axes = Axes(x_range=[-6, 6], y_range=[-2, 2], x_length=11, y_length=5)
+        t = ValueTracker(0)
+        graph = always_redraw(lambda: axes.plot(
+            lambda x: np.sin(x + t.get_value()) * np.exp(-0.05 * x * x),
+            color=interpolate_color(BLUE, PINK, (np.sin(t.get_value()) + 1) / 2)))
+        dot = always_redraw(lambda: Dot(axes.c2p(2, np.sin(2 + t.get_value()) * np.exp(-0.2)), color=YELLOW))
+        self.play(Create(axes), run_time=1)
+        self.add(graph, dot)
+        self.play(t.animate.set_value(2 * TAU), run_time=4, rate_func=linear)
+`,
+  "3D surface": `from manim import *
+
+class Surface3D(ThreeDScene):
+    def construct(self):
+        self.set_camera_orientation(phi=65 * DEGREES, theta=-50 * DEGREES)
+        surface = Surface(
+            lambda u, v: [u, v, 0.6 * np.sin(1.5 * u) * np.cos(1.5 * v)],
+            u_range=[-3, 3], v_range=[-3, 3], resolution=(40, 40),
+            fill_color=BLUE, material=PbrMaterial(roughness=0.35))
+        self.play(FadeIn(surface))
+        self.begin_ambient_camera_rotation(rate=0.4)
+        self.wait(4)
+`,
+  "Many dots": `from manim import *
+
+class Spiral(Scene):
+    def construct(self):
+        n = 400
+        dots = VGroup(*[
+            Dot(radius=0.04, color=interpolate_color(ORANGE, PURPLE, i / n))
+            for i in range(n)])
+        t = ValueTracker(0)
+        def place(group):
+            for i, d in enumerate(group):
+                a = i * 0.25 + t.get_value()
+                r = 0.012 * i
+                d.move_to([r * np.cos(a), r * np.sin(a), 0])
+        dots.add_updater(place)
+        self.add(dots)
+        self.play(t.animate.set_value(TAU), run_time=4, rate_func=linear)
+`,
+};
+
+// -- editor --------------------------------------------------------------------
+let runScene = () => {};
+const view = new EditorView({
+  doc: EXAMPLES["Shapes and transforms"],
+  extensions: [
+    basicSetup, python(), oneDark,
+    keymap.of([{ key: "Mod-Enter", run: () => { runScene(); return true; } }]),
+  ],
+  parent: $("editor"),
+});
+for (const name of Object.keys(EXAMPLES)) {
+  const option = document.createElement("option");
+  option.textContent = name;
+  $("examples").append(option);
+}
+$("examples").onchange = (e) => {
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: EXAMPLES[e.target.value] } });
+  runScene();
+};
+
+// -- the player ----------------------------------------------------------------
+if (!navigator.gpu) {
+  status("This browser has no WebGPU (try a recent Chrome or Edge).");
+  throw new Error("no WebGPU");
+}
+const canvas = $("canvas");
+await initPlayer();
+let player = await Player.create(canvas);
+
+// A run's packets are a stream: each names objects sent before. Seeking back
+// replays from the first frame into a fresh player (fast: no Python).
+let packets = [], shown = -1, playing = true, lastTick = 0;
+// Every use of the player goes through this queue: freeing it while a frame
+// draws would hand Rust a freed object.
+let queue = Promise.resolve();
+const exclusive = (task) => (queue = queue.then(task, task));
+async function resetPlayer() {
+  player.free();
+  player = await Player.create(canvas);
+  shown = -1;
+}
+async function showFrame(index) {
+  if (index < shown || index > packets.length - 1) await resetPlayer();
+  index = Math.min(index, packets.length - 1);
+  for (let i = shown + 1; i <= index; i++) player.render(packets[i]);
+  shown = index;
+  $("scrub").value = String(index);
+}
+async function tick(now) {
+  if (playing && packets.length && now - lastTick >= 1000 / 30 - 1) {
+    lastTick = now;
+    let next = shown + 1;
+    if (next >= packets.length) next = $("loop").checked ? 0 : shown;
+    if (next !== shown) {
+      try { await exclusive(() => showFrame(next)); } catch (e) { fail(String(e)); }
+      status(`${current.scene} · frame ${shown + 1}/${packets.length} · ${(shown / 30).toFixed(2)} s` + current.summary);
+    }
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "⏸" : "▶"; };
+$("scrub").oninput = (e) => {
+  playing = false; $("play").textContent = "▶";
+  exclusive(() => showFrame(+e.target.value)).catch((err) => fail(String(err)));
+};
+function fail(message) { playing = false; showLog(message); console.error(message); }
+
+// -- Python --------------------------------------------------------------------
+status("loading Python (Pyodide)…");
+const t0 = performance.now();
+const pyodide = await loadPyodide();
+await pyodide.loadPackage(["micropip", "numpy", "scipy", "pillow", "networkx", "pygments",
+  "rich", "decorator", "beautifulsoup4", "tqdm", "typing-extensions"]);
+status("installing manim's pure-Python dependencies…");
+await pyodide.runPythonAsync(`
+import micropip
+await micropip.install(["click>=8.5", "cloup", "svgelements", "isosurfaces", "screeninfo"], reinstall=True)
+`);
+status("loading manim…");
+const zip = await (await fetch("manim-src.zip")).arrayBuffer();
+pyodide.unpackArchive(zip, "zip", { extractDir: "/home/pyodide/site" });
+pyodide.runPython(`
+import sys; sys.path.insert(0, "/home/pyodide/site")
+import browser_shims; browser_shims.install()
+import tqdm; tqdm.tqdm.monitor_interval = 0
+import manim, manim_web
+`);
+const ready = ((performance.now() - t0) / 1000).toFixed(1);
+let current = { scene: "", summary: "" };
+
+runScene = async () => {
+  $("run").disabled = true;
+  showLog("");
+  status("running…");
+  await new Promise((r) => setTimeout(r, 20)); // let the status paint
+  const collected = [];
+  const sink = (packet) => {
+    // Copied out of Python's memory: it is reused for the next packet.
+    const bytes = packet.toJs();
+    collected.push(bytes);
+    packet.destroy?.();
+  };
+  pyodide.globals.set("_code", view.state.doc.toString());
+  pyodide.globals.set("_sink", sink);
+  const started = performance.now();
+  const result = pyodide.runPython(`manim_web.run(_code, None, _sink, 1280, 720, 30)`).toJs({ dict_converter: Object.fromEntries });
+  $("run").disabled = false;
+  if (result.error) { fail(result.error); status("error"); return; }
+  const seconds = ((performance.now() - started) / 1000).toFixed(2);
+  const kb = (result.bytes / 1024).toFixed(0);
+  current = { scene: result.scene, summary: ` · built in ${seconds} s (Python) · ${kb} kB of packets` };
+  await exclusive(async () => {
+    packets = collected;
+    await resetPlayer();
+  });
+  $("scrub").max = String(packets.length - 1);
+  $("scrub").disabled = false;
+  $("play").disabled = false;
+  playing = true; $("play").textContent = "⏸";
+};
+$("run").onclick = runScene;
+$("run").disabled = false;
+status(`ready in ${ready} s · press Run`);
+runScene();
+</script>
+</body>
+</html>

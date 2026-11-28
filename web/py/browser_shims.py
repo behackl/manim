@@ -101,3 +101,70 @@ def install_text(font_files: list[str], family: str = "Inter") -> list[str]:
     mobject.DEFAULT_FONT = family
     manim.Text = text_mobject.Text = mobject.Text  # type: ignore[attr-defined]
     return sorted(set(families))
+
+
+def install_math(tex_to_svg: object, scale: float = 1 / 100.5) -> None:
+    """``MathTex`` and ``Tex`` typeset by MathJax instead of LaTeX.
+
+    ``tex_to_svg(tex, display)`` returns MathJax's SVG for ``tex`` (in a page,
+    JavaScript's ``MathJax.tex2svg``). The groups ``MathTex`` marks for its
+    parts (``\\special{dvisvgm:raw <g id=...>}``) become ``\\cssId{...}{...}``,
+    which MathJax writes as ``<g id=...>``, so parts, ``tex_to_color_map`` and
+    ``TransformMatchingTex`` work as with LaTeX. ``scale`` turns MathJax's
+    units (1000 per em) into the points of dvisvgm's SVGs, which manim sizes
+    ``MathTex`` from (measured: within 1% for most expressions).
+    """
+    import hashlib
+    import re
+    from pathlib import Path
+
+    from manim import config
+    import manim.mobject.text.tex_mobject as tex_mobject
+    import manim.utils.tex_file_writing as tex_file_writing
+
+    open_group = re.compile(r"\\special\{dvisvgm:raw <g id='([^']+)'>\}")
+    close_group = re.compile(r"\\special\{dvisvgm:raw </g>\}")
+    view_box = re.compile(r'viewBox="([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)"')
+
+    def tex_to_svg_file(
+        expression: str, environment: str | None = None, tex_template: object = None
+    ) -> Path:
+        # ``{}`` after the id: MathJax keeps only the inner id of a \cssId
+        # whose whole content is another \cssId (a part made of one isolated
+        # substring).
+        tex = close_group.sub("}", open_group.sub(r"\\cssId{\1}{{}", expression))
+        if environment in (None, "center"):
+            # Tex: text with $...$ math (MathJax's textmacros).
+            tex = rf"\text{{{tex}}}"
+        else:
+            tex = rf"\begin{{{environment}}}{tex}\end{{{environment}}}"
+        directory = Path(config.get_dir("tex_dir"))
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / (hashlib.sha256(tex.encode()).hexdigest()[:16] + ".svg")
+        if path.exists():
+            return path
+        svg = str(tex_to_svg(tex, True))
+        if "merror" in svg or "data-mjx-error" in svg:
+            message = re.search(r'data-mjx-error="([^"]*)"', svg)
+            raise ValueError(
+                "MathJax could not typeset "
+                f"{expression!r}: {message.group(1) if message else 'error'}"
+            )
+        # Empty <text> elements MathJax adds for alignment, and its size in ex:
+        # manim sizes the result from the viewBox in em units.
+        svg = re.sub(r"<text[^>]*>\s*</text>", "", svg)
+        box = view_box.search(svg)
+        if box is not None:
+            x, y, width, height = (float(box.group(i)) * scale for i in range(1, 5))
+            svg = view_box.sub(f'viewBox="{x} {y} {width} {height}"', svg, count=1)
+            svg = re.sub(r' (width|height)="[^"]*ex"', "", svg, count=2)
+            head = svg.index(">", svg.index("<svg")) + 1
+            svg = f'{svg[:head]}<g transform="scale({scale})">{svg[head:]}'
+            svg = svg.replace("</svg>", "</g></svg>")
+        if "xmlns=" not in svg[:200]:
+            svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+        path.write_text(svg)
+        return path
+
+    tex_file_writing.tex_to_svg_file = tex_to_svg_file
+    tex_mobject.tex_to_svg_file = tex_to_svg_file

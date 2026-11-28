@@ -73,6 +73,51 @@ impl Driver {
     }
 
     pub fn draw(&mut self, frame: Frame) -> Result<(u32, u32, Vec<u8>)> {
+        let (width, height) = (frame.spec.width, frame.spec.height);
+        if self.present(frame, None)? {
+            let (_, pipeline) = self.pipeline.as_mut().expect("made by present");
+            let (_, pixels) = pipeline
+                .finished(true)?
+                .pop()
+                .ok_or_else(|| Error::Gpu("the renderer returned no frame".into()))?;
+            self.last = Some(pixels);
+        }
+        let pixels = self.last.clone().expect("rendered above or before");
+        Ok((width, height, pixels))
+    }
+
+    /// Reads `packet` and draws its frame into `target` (a canvas texture's
+    /// view and format). False when the frame shows what the last one
+    /// showed (nothing is drawn; the canvas keeps it).
+    pub fn render_into(
+        &mut self,
+        packet: &[u8],
+        target: (&wgpu::TextureView, wgpu::TextureFormat),
+    ) -> Result<bool> {
+        let frame = self.decoder.read(packet)?;
+        self.present(frame, Some(target))
+    }
+
+    /// Draws an already read `frame` into `target` (see `render_into`).
+    pub fn draw_into(
+        &mut self,
+        frame: Frame,
+        target: (&wgpu::TextureView, wgpu::TextureFormat),
+    ) -> Result<bool> {
+        self.present(frame, Some(target))
+    }
+
+    /// The GPU device the pipeline renders with (after a first frame).
+    pub fn gpu(&self) -> Option<&crate::gpu::device::Gpu> {
+        self.pipeline.as_ref().map(|(_, pipeline)| pipeline.gpu())
+    }
+
+    /// Resolves and renders `frame`; true when it rendered (not held).
+    fn present(
+        &mut self,
+        frame: Frame,
+        target: Option<(&wgpu::TextureView, wgpu::TextureFormat)>,
+    ) -> Result<bool> {
         let Frame {
             root,
             overlay,
@@ -109,21 +154,19 @@ impl Driver {
             });
         }
         let mut sub_frames = vec![SubFrame { weight: 1.0, views }];
-        if !self
-            .hold
-            .holds(&pipeline.frame_key(spec.background, &sub_frames))
-        {
-            self.frames += 1;
-            pipeline.render(self.frames, spec.background, &mut sub_frames)?;
-            self.hold
-                .rendered(pipeline.frame_key(spec.background, &sub_frames));
-            let (_, pixels) = pipeline
-                .finished(true)?
-                .pop()
-                .ok_or_else(|| Error::Gpu("the renderer returned no frame".into()))?;
-            self.last = Some(pixels);
+        // A canvas shows the frame it was given last: every frame is drawn.
+        let held = target.is_none()
+            && self.last.is_some()
+            && self
+                .hold
+                .holds(&pipeline.frame_key(spec.background, &sub_frames));
+        if held {
+            return Ok(false);
         }
-        let pixels = self.last.clone().expect("rendered above");
-        Ok((spec.width, spec.height, pixels))
+        self.frames += 1;
+        pipeline.render_into(self.frames, spec.background, &mut sub_frames, target)?;
+        self.hold
+            .rendered(pipeline.frame_key(spec.background, &sub_frames));
+        Ok(true)
     }
 }

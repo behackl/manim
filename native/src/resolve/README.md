@@ -26,4 +26,4 @@ RNode tree ──Resolver::sync──▶ Update ──▶ a renderer
   multiply down the tree; a light inside a clip's content belongs to that
   clip scope, one inside a mask lights nothing.
 - What no renderer can show (a mesh or a clipping group inside a mask)
-  is `Error::Unsupported`, which Python raises as `CapabilityException`.
+  is `Error::Unsupported`, which Python raises as `CapabilityError`.

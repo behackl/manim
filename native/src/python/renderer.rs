@@ -28,19 +28,19 @@ impl From<Error> for PyErr {
     fn from(error: Error) -> PyErr {
         match error {
             Error::Gpu(message) | Error::Shader(message) => PyRuntimeError::new_err(message),
-            Error::Unsupported(message) => capability_exception(message),
+            Error::Unsupported(message) => capability_error(message),
             Error::Invalid(message) => PyValueError::new_err(message),
         }
     }
 }
 
-/// The protocol's `CapabilityException` with `message`: what a renderer
-/// raises when it is asked for something it cannot do.
-fn capability_exception(message: String) -> PyErr {
+/// The protocol's `CapabilityError` with `message`: what a renderer raises
+/// when it is asked for something it cannot do.
+fn capability_error(message: String) -> PyErr {
     Python::attach(|py| {
         match py
             .import("manim.renderer.protocol")
-            .and_then(|protocol| protocol.getattr("CapabilityException"))
+            .and_then(|protocol| protocol.getattr("CapabilityError"))
         {
             Ok(class) => PyErr::from_type(class.cast_into().expect("an exception class"), message),
             Err(error) => error,

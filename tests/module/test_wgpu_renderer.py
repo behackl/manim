@@ -799,3 +799,27 @@ def test_unknown_paints_and_materials_raise_on_wgpu():
     ):
         with pytest.raises(CapabilityError):
             _pixels(WgpuRenderer, [mobject], lights=[PointLight([0, 0, 10])])
+
+
+def test_what_the_native_scene_cannot_draw_raises_a_capability_error():
+    # A 3D shape inside a clipping group's mask is unsupported in Rust
+    # (Error::Unsupported); Python sees the protocol's CapabilityError.
+    from manim.renderer.wgpu.convert import NativeOptions, native_config
+
+    triangle = native.MeshData(
+        np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]]),
+        np.array([0, 1, 2], dtype=np.uint32),
+        np.array([[0.0, 0, 1]] * 3),
+    )
+    clip = native.RClippingGroup(
+        mask=native.RShape3D(mesh=triangle), content=native.RGroup(children=[])
+    )
+    _, config = _frame([])
+    with WgpuRenderer() as renderer:
+        renderer.render(*_frame([]))
+        with pytest.raises(CapabilityError, match="mask"):
+            renderer._native.render(
+                native.RGroup(children=[clip]),
+                native_config(config, NativeOptions(), {}),
+                None,
+            )

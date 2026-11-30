@@ -823,3 +823,27 @@ def test_what_the_native_scene_cannot_draw_raises_a_capability_error():
                 native_config(config, NativeOptions(), {}),
                 None,
             )
+
+
+def test_a_lit_gradient_is_lit_stop_by_stop_as_on_the_other_renderers():
+    # The other renderers light every stop of a lit gradient (review of #5178);
+    # the wgpu renderer draws the same stops.
+    from manim import PURE_BLUE, PURE_RED, PbrMaterial
+
+    def square():
+        return (
+            Square(3, fill_opacity=1, stroke_width=0)
+            .set_fill([PURE_RED, PURE_BLUE])
+            .set_material(PbrMaterial())
+        )
+
+    # Dim enough that neither stop saturates to white.
+    lights = [PointLight([0, 0, 10], intensity=60)]
+    wgpu = _pixels(WgpuRenderer, [square()], lights=lights)
+    cairo = _pixels(CairoRenderer, [square()], lights=lights)
+    # Inside the square, away from its antialiased edges: the gradient runs
+    # from corner to corner, so its colors differ across the square.
+    inside = (slice(H // 2 - 8, H // 2 + 8), slice(W // 2 - 8, W // 2 + 8))
+    drawn = wgpu[inside][..., :3]
+    assert len({tuple(rgb) for rgb in drawn.reshape(-1, 3)}) > 10
+    assert np.abs(drawn - cairo[inside][..., :3]).max() <= 8

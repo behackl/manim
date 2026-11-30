@@ -231,10 +231,11 @@ def native_config(
     view_shapes: dict[int, tuple[int, float, float]],
 ) -> _NativeConfig:
     """The native config of a frame; ``view_shapes`` are its camera views' shapes
-    (by uid: the shown camera's id, width and height, see :meth:`Converter.root`).
+    (by node uid: the uid of the view whose picture it shows, its width and
+    height, see :meth:`Converter.root`).
 
-    A copy of a view shows the same camera's picture, so every shape gets the
-    view of its camera.
+    A copy of a view shows that view's picture (the frame builder says which), so
+    every shape gets the camera of its view.
     """
     if config.background_image is not None:
         raise CapabilityError(
@@ -242,13 +243,12 @@ def native_config(
         )
     r, g, b = config.background_color.to_rgb()
     cameras = {
-        view.camera_id: native_camera(view.config.camera)
-        for view in config.camera_views
+        view.uid: native_camera(view.config.camera) for view in config.camera_views
     }
     views = tuple(
-        _NativeView(uid, cameras[camera_id], width, height)
-        for uid, (camera_id, width, height) in view_shapes.items()
-        if camera_id in cameras
+        _NativeView(uid, cameras[view_uid], width, height)
+        for uid, (view_uid, width, height) in view_shapes.items()
+        if view_uid in cameras
     )
     ambient = np.clip(np.asarray(config.ambient, dtype=float), 0, None)
     return _NativeConfig(
@@ -298,7 +298,8 @@ class Converter:
         self, nodes: Sequence[RNode], config: RenderConfig
     ) -> tuple[native.RGroup, dict[int, tuple[int, float, float]]]:
         """The tree of a frame's nodes and lights, and its camera views' shapes:
-        by uid, the shown camera's id and the shape's width and height.
+        by uid, the uid of the view whose picture it shows and the shape's width
+        and height.
         """
         self._lighting = (eye(config.camera), config.lights, config.ambient)
         self._point_config = config
@@ -319,8 +320,8 @@ class Converter:
             made, size = self._of(node)
             (fixed if node.is_fixed_in_frame else children).extend(made)
             if size is not None:
-                camera_id = node.payload.camera_id  # type: ignore[union-attr]
-                view_shapes[node.uid] = (camera_id, *size)
+                view_uid = node.payload.view_uid  # type: ignore[union-attr]
+                view_shapes[node.uid] = (view_uid, *size)
         children += [_light(index, light) for index, light in enumerate(config.lights)]
         #: Mobjects fixed in the frame: their tree and the camera that sees them,
         #: drawn over the frame (see :meth:`.WgpuRenderer.render`); ``None``

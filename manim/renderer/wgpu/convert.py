@@ -9,7 +9,7 @@ objects, which the native resolver skips (it compares them by identity).
 
 Paints (:mod:`manim.appearance.paint`) become native fills and strokes: one color, or a
 gradient's stops spread over the path's points. Lit paths (:class:`.PbrMaterial`) are
-drawn in the one color the other renderers give them (:func:`.lit_color`).
+drawn with the lit stop colors the other renderers give them (:func:`.lit_color`).
 Meshes get a native PBR material from their own; the frame's lights become
 native point lights in the same units, and its ambient light the native
 ambient light (no default lights: without lights, nothing is shaded).
@@ -476,7 +476,7 @@ def _lit(
     lights: Sequence[LightState],
     ambient: Sequence[float],
 ) -> np.ndarray | None:
-    """The one color of a lit path's fill, as the other renderers draw it."""
+    """The lit stop colors of a path's fill, as the other renderers draw them."""
     if not isinstance(node.payload, RPath):
         return None
     return lit_color(node, eye_point, lights, ambient, "wgpu")
@@ -556,7 +556,7 @@ def _style_key(node: RNode) -> tuple[Any, ...]:
 
 class _Style:
     """The native fill, stroke and background stroke of a path; ``lit`` is the
-    one color of a lit path's fill.
+    lit stop colors of a lit path's fill (see :func:`.lit_color`).
     """
 
     __slots__ = ("background", "fill", "filled", "stroke")
@@ -564,7 +564,7 @@ class _Style:
     def __init__(self, path: RPath, lit: np.ndarray | None = None) -> None:
         points = np.asarray(path.points, dtype=float)
         points = points[: len(points) // 4 * 4]
-        fill = _colors(path.fill if lit is None else RSolidColor(lit), points)
+        fill = _colors(path.fill if lit is None else _lit_paint(path.fill, lit), points)
         self.fill = native.Fill(color=fill[:, :3], opacity=fill[:, 3])
         self.filled = bool(np.any(fill[:, 3] > 0))
         self.stroke = _stroke(path.stroke, points)
@@ -574,6 +574,14 @@ class _Style:
             if background is not None and background.width > 0
             else None
         )
+
+
+def _lit_paint(paint: RPaint, lit: np.ndarray) -> RPaint:
+    """``paint`` with its stops lit: a gradient keeps its line."""
+    lit = np.asarray(lit, dtype=float).reshape(-1, 4)
+    if isinstance(paint, RLinearGradient):
+        return paint._replace(rgbas=lit)
+    return RSolidColor(lit[0])
 
 
 def _style(node: RNode, styles: dict[int, tuple[Any, Any]]) -> _Style:

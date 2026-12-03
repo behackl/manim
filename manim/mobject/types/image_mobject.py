@@ -246,7 +246,7 @@ class ImageMobject(AbstractImageMobject):
         self.color = ManimColor(color)
         return self
 
-    def set_opacity(self, alpha: float) -> Self:
+    def set_opacity(self, alpha: float, family: bool = True) -> Self:
         """Sets the image's opacity.
 
         Parameters
@@ -317,7 +317,7 @@ class ImageMobject(AbstractImageMobject):
         ).astype(self.pixel_array_dtype)
         return self
 
-    def get_style(self) -> dict[str, Any]:
+    def get_style(self, simple: bool = False) -> dict[str, Any]:
         return {
             "fill_color": ManimColor(self.color.to_rgb()).to_hex(),
             "fill_opacity": self.fill_opacity,

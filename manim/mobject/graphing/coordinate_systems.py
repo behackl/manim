@@ -2357,7 +2357,7 @@ class Axes(VGroup, CoordinateSystem):
             z_values = np.zeros(x_values.shape)
 
         line_graph = VDict()
-        graph = VGroup(color=line_color, **kwargs)
+        graph = VMobject(color=line_color, **kwargs)
 
         vertices = [
             self.coords_to_point(x, y, z)

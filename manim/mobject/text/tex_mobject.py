@@ -33,6 +33,7 @@ from typing import Any, Self
 from manim._config import config, logger
 from manim.constants import *
 from manim.mobject.geometry.line import Line
+from manim.mobject.mobject import Mobject
 from manim.mobject.svg.svg_mobject import SVGMobject
 from manim.mobject.types.vectorized_mobject import VGroup, VMobject
 from manim.utils.tex import TexTemplate
@@ -516,7 +517,7 @@ class MathTex(SingleStringMathTex):
         deeper based on the structure of tex_strings (as a list
         of tex_strings)
         """
-        new_submobjects: list[VMobject] = []
+        new_submobjects: list[Mobject] = []
         try:
             for tex_string, tex_string_id in self._main_matches:
                 mtp = MathTexPart()
@@ -528,7 +529,7 @@ class MathTex(SingleStringMathTex):
                 f"MathTex: Could not find SVG group for tex part '{tex_string}' (id: {tex_string_id}). Using fallback to root group."
             )
             new_submobjects.append(self.id_to_vgroup_dict["root"])
-        self.submobjects = new_submobjects
+        self.submobjects = new_submobjects  # type: ignore[assignment]
         return self
 
     def get_part_by_tex(self, tex: str, **kwargs: Any) -> VGroup | None:

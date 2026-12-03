@@ -66,11 +66,12 @@ def test_vector_mobjects_are_unlit_and_unsorted_unless_asked():
     assert square.sort_by_depth is False
     group = VGroup(Square(), Circle())
     group.set_material(PbrMaterial(roughness=0.1)).set_sort_by_depth(True)
-    for mob in group.get_family():
+    for mob in group:
         assert mob.material == PbrMaterial(roughness=0.1)
         assert mob.sort_by_depth
-    group.set_material(UnlitMaterial(), family=False)
-    assert group.material == UnlitMaterial()
+    # A group has no material of its own.
+    with pytest.raises(TypeError, match="has no material"):
+        group.set_material(UnlitMaterial(), family=False)
     assert group[0].material == PbrMaterial(roughness=0.1)
 
 

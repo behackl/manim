@@ -5,7 +5,6 @@ from __future__ import annotations
 __all__ = [
     "VMobject",
     "VGroup",
-    "VGroupMember",
     "VDict",
     "VectorizedPoint",
     "CurvesAsSubmobjects",
@@ -15,7 +14,7 @@ __all__ = [
 import itertools as it
 import sys
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
@@ -27,7 +26,7 @@ from manim.appearance.paint import (
     interpolate_paint,
 )
 from manim.constants import *
-from manim.mobject.mobject import Mobject
+from manim.mobject.mobject import Group, Mobject, _match_submobject_styles
 from manim.utils._path_points import points_equal_2d, subpath_split_indices
 from manim.utils.bezier import (
     bezier,
@@ -40,7 +39,6 @@ from manim.utils.bezier import (
 )
 from manim.utils.color import BLACK, WHITE, ManimColor, ParsableManimColor
 from manim.utils.iterables import (
-    make_even,
     resize_array,
     tuplify,
 )
@@ -52,7 +50,6 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
 
-    from manim.mobject.three_d.mesh import MeshMobject
     from manim.typing import (
         CubicBezierPath,
         CubicBezierPointsLike,
@@ -89,101 +86,6 @@ def _non_negative_float(value: float) -> float:
     return max(0.0, float(value))
 
 
-class VGroupMember(Protocol):
-    """The styling methods a :class:`VMobject` calls on its submobjects: what a class
-    implements to be a member of a :class:`VGroup` (see
-    :attr:`.Mobject._can_be_in_vgroup`).
-
-    :class:`VMobject` and :class:`~.MeshMobject` implement it. Arguments that have no
-    meaning for a class (background strokes on meshes) are accepted and have no
-    effect. ``family`` is passed by keyword: classes take other arguments
-    before it.
-    """
-
-    def get_style(self, simple: bool = False) -> dict[str, Any]:
-        """The style, as :meth:`set_style` takes it."""
-
-    def set_style(
-        self,
-        fill_color: ParsableManimColor | None = None,
-        fill_opacity: float | None = None,
-        stroke_color: ParsableManimColor | None = None,
-        stroke_width: float | None = None,
-        stroke_opacity: float | None = None,
-        *,
-        family: bool = True,
-    ) -> Self:
-        """Set the fill and the outline."""
-
-    def match_style(self, mobject: VGroupMember, *, family: bool = True) -> Self:
-        """Take the style of ``mobject``."""
-
-    def set_fill(
-        self,
-        color: ParsableManimColor | None = None,
-        opacity: float | None = None,
-        *,
-        family: bool = True,
-    ) -> Self:
-        """Set the fill color and opacity."""
-
-    def set_stroke(
-        self,
-        color: ParsableManimColor | None = None,
-        width: float | None = None,
-        opacity: float | None = None,
-        background: bool = False,
-        *,
-        family: bool = True,
-    ) -> Self:
-        """Set the outline color, width and opacity."""
-
-    def set_color(self, color: ParsableManimColor, *, family: bool = True) -> Self:
-        """Set the fill and outline color."""
-
-    def set_opacity(self, opacity: float, *, family: bool = True) -> Self:
-        """Set the fill and outline opacity."""
-
-    def fade(self, darkness: float = 0.5, *, family: bool = True) -> Self:
-        """Make the mobject more transparent by ``darkness``."""
-
-    def get_fill_color(self) -> ManimColor | None:
-        """The fill color."""
-
-    def get_fill_opacity(self) -> float:
-        """The fill opacity."""
-
-    def get_stroke_color(self) -> ManimColor | None:
-        """The outline color."""
-
-    def get_stroke_width(self) -> float:
-        """The outline width."""
-
-    def get_stroke_opacity(self) -> float:
-        """The outline opacity."""
-
-
-def _in_vgroup_allowed(mobject: object) -> bool:
-    """Whether ``mobject`` may be a submobject of a :class:`VMobject` (see
-    :attr:`.Mobject._can_be_in_vgroup`).
-    """
-    return isinstance(mobject, Mobject) and type(mobject)._can_be_in_vgroup
-
-
-def _match_submobject_styles(
-    mobject: VGroupMember, submobjects: list[Mobject], other: Mobject
-) -> None:
-    """Match the styles of ``submobjects`` (those of ``mobject``) to those of
-    ``other``'s submobjects, or to ``other`` itself if it has none: the family part
-    of :meth:`VGroupMember.match_style`.
-    """
-    if not submobjects:
-        return
-    others = other.submobjects or [other]
-    for sm1, sm2 in zip(*make_even(submobjects, others), strict=True):
-        sm1.match_style(sm2)
-
-
 class VMobject(Mobject):
     """A vectorized mobject.
 
@@ -207,7 +109,6 @@ class VMobject(Mobject):
         for options.
     """
 
-    _can_be_in_vgroup = True
     #: How the area is colored (see :mod:`manim.appearance.paint`).
     fill: Field[Paint] = Field()
     #: How the outline is colored.
@@ -296,15 +197,8 @@ class VMobject(Mobject):
         if stroke_color is not None:
             self.set_stroke(stroke_color)
 
-    def _assert_valid_submobjects(self, submobjects: Iterable[VMobject]) -> Self:
-        return self._assert_valid_submobjects_internal(submobjects, VMobject)
-
-    @classmethod
-    def _accepts_submobject(cls, submobject: object) -> bool:
-        return _in_vgroup_allowed(submobject)
-
-    def __iter__(self) -> Iterator[VMobject | MeshMobject]:
-        return cast("Iterator[VMobject | MeshMobject]", super().__iter__())
+    def __iter__(self) -> Iterator[VMobject]:
+        return cast("Iterator[VMobject]", super().__iter__())
 
     # Alias of n_points_per_cubic_curve.
     @property
@@ -411,7 +305,7 @@ class VMobject(Mobject):
         :meth:`~.VMobject.set_style`
         """
         if family:
-            for submobject in self.submobjects:
+            for submobject in self._submobjects_styled("set_fill"):
                 submobject.set_fill(color, opacity, family)
         self.fill = self._painted(self.__dict__.get("fill"), color, opacity)
         return self
@@ -425,7 +319,7 @@ class VMobject(Mobject):
         family: bool = True,
     ) -> Self:
         if family:
-            for submobject in self.submobjects:
+            for submobject in self._submobjects_styled("set_stroke"):
                 submobject.set_stroke(color, width, opacity, background, family)
         if background:
             paint_name, width_name = "background_stroke", "background_stroke_width"
@@ -538,15 +432,13 @@ class VMobject(Mobject):
 
         return ret
 
-    def match_style(self, vmobject: VGroupMember, family: bool = True) -> Self:
-        """Take the style of ``vmobject``, a :class:`VMobject` or another
-        :class:`VGroupMember`; with ``family``, match up the submobjects as well as
-        possible.
+    def match_style(self, vmobject: Mobject, family: bool = True) -> Self:
+        """Take the style of ``vmobject`` (a :class:`VMobject`, a mesh or a group of
+        them); with ``family``, match up the submobjects as well as possible.
         """
         self.set_style(**vmobject.get_style(), family=False)
         if family:
-            assert isinstance(vmobject, Mobject)
-            _match_submobject_styles(self, self.submobjects, vmobject)
+            _match_submobject_styles(self.submobjects, vmobject)
         return self
 
     def set_color(self, color: ParsableManimColor, family: bool = True) -> Self:
@@ -560,78 +452,13 @@ class VMobject(Mobject):
         self.set_stroke(opacity=opacity, family=family, background=True)
         return self
 
-    def scale(
-        self,
-        scale_factor: float,
-        scale_stroke: bool = False,
-        *,
-        about_point: Point3DLike | None = None,
-        about_edge: Vector3DLike | None = None,
-    ) -> Self:
-        r"""Scale the size by a factor.
-
-        Default behavior is to scale about the center of the vmobject.
-
-        Parameters
-        ----------
-        scale_factor
-            The scaling factor :math:`\alpha`. If :math:`0 < |\alpha| < 1`, the mobject
-            will shrink, and for :math:`|\alpha| > 1` it will grow. Furthermore,
-            if :math:`\alpha < 0`, the mobject is also flipped.
-        scale_stroke
-            Boolean determining if each submobject's outline is scaled when the object
-            is scaled. If enabled, each submobject keeps its relative stroke width (for
-            example, a submobject with a 2px outline scaled by a factor of .5 will have
-            a 1px outline, while a submobject with 0px stroke remains at 0px).
-        kwargs
-            Additional keyword arguments passed to
-            :meth:`~.Mobject.scale`.
-
-        Returns
-        -------
-        :class:`VMobject`
-            ``self``
-
-        Examples
-        --------
-
-        .. manim:: MobjectScaleExample
-            :save_last_frame:
-
-            class MobjectScaleExample(Scene):
-                def construct(self):
-                    c1 = Circle(1, RED).set_x(-1)
-                    c2 = Circle(1, GREEN).set_x(1)
-
-                    vg = VGroup(c1, c2)
-                    vg.set_stroke(width=50)
-                    self.add(vg)
-
-                    self.play(
-                        c1.animate.scale(.25),
-                        c2.animate.scale(.25,
-                            scale_stroke=True)
-                    )
-
-        See also
-        --------
-        :meth:`move_to`
-
-        """
-        if scale_stroke:
-            for mob in self.get_family():
-                if isinstance(mob, VMobject):
-                    mob.set_stroke(
-                        width=abs(scale_factor) * mob.get_stroke_width(),
-                        family=False,
-                    )
-                    mob.set_stroke(
-                        width=abs(scale_factor) * mob.get_stroke_width(background=True),
-                        background=True,
-                        family=False,
-                    )
-        super().scale(scale_factor, about_point=about_point, about_edge=about_edge)
-        return self
+    def _scale_strokes(self, factor: float) -> None:
+        self.set_stroke(width=factor * self.get_stroke_width(), family=False)
+        self.set_stroke(
+            width=factor * self.get_stroke_width(background=True),
+            background=True,
+            family=False,
+        )
 
     def fade(self, darkness: float = 0.5, family: bool = True) -> Self:
         factor = 1.0 - darkness
@@ -759,11 +586,10 @@ class VMobject(Mobject):
         of a gradient alike; :class:`.UnlitMaterial` shows its colors as they are.
         Mobjects fixed in the frame are never lit.
         """
-        # Meshes in a group have a material too (they are VMobject-like);
-        # point clouds and images do not.
-        for mob in self.get_family() if family else [self]:
-            if _in_vgroup_allowed(mob):
-                mob.material = material
+        self.material = material
+        if family:
+            for submob in self._submobjects_styled("set_material"):
+                submob.set_material(material, family=True)
         return self
 
     def set_sort_by_depth(self, value: bool = True, family: bool = True) -> Self:
@@ -772,9 +598,10 @@ class VMobject(Mobject):
         after scene order. Two intersecting shapes are not resolved: one is drawn
         over the other.
         """
-        for mob in self.get_family() if family else [self]:
-            if isinstance(mob, VMobject):
-                mob.sort_by_depth = value
+        self.sort_by_depth = value
+        if family:
+            for submob in self._submobjects_styled("set_sort_by_depth"):
+                submob.set_sort_by_depth(value, family=True)
         return self
 
     def set_points(self, points: Point3DLike_Array) -> Self:
@@ -1217,30 +1044,13 @@ class VMobject(Mobject):
             self.make_smooth()
         return self
 
-    def rotate(
-        self,
-        angle: float,
-        axis: Vector3DLike = OUT,
-        *,
-        about_point: Point3DLike | None = None,
-        about_edge: Vector3DLike | None = None,
-    ) -> Self:
+    def _turn_paints(self, angle: float, axis: Vector3DLike) -> None:
         # Gradients turn with the mobject; solid paints have no direction.
-        for mob in self.get_family():
-            if not isinstance(mob, VMobject):
-                continue
-            for name in ("fill", "stroke", "background_stroke"):
-                paint = mob.__dict__.get(name)
-                if isinstance(paint, LinearGradient):
-                    setattr(
-                        mob,
-                        name,
-                        paint.with_direction(
-                            rotate_vector(paint.direction, angle, axis)
-                        ),
-                    )
-        super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
-        return self
+        for name in ("fill", "stroke", "background_stroke"):
+            paint = self.__dict__.get(name)
+            if isinstance(paint, LinearGradient):
+                direction = rotate_vector(paint.direction, angle, axis)
+                setattr(self, name, paint.with_direction(direction))
 
     def scale_handle_to_anchor_distances(self, factor: float) -> Self:
         """If the distance between a given handle point H and its associated
@@ -1752,18 +1562,9 @@ class VMobject(Mobject):
         e = self.get_end_anchors()
         return list(it.chain.from_iterable(zip(s, e, strict=True)))
 
-    def get_points_defining_boundary(self) -> Point3D_Array:
-        """The anchors of the curves of the family, as :meth:`get_anchors` orders them
-        (and the points of meshes in it).
-        """
-        anchors = [
-            sm._anchor_array() if isinstance(sm, VMobject) else sm.points.copy()
-            for sm in self.get_family()
-        ]
-        anchors = [a for a in anchors if len(a)]
-        if not anchors:
-            return np.array(())
-        return np.concatenate(anchors) if len(anchors) > 1 else anchors[0]
+    def _own_boundary_points(self) -> Point3D_Array:
+        # The anchors: handles lie off the curve.
+        return self._anchor_array() if len(self.points) else self.points
 
     def _anchor_array(self) -> Point3D_Array:
         """:meth:`get_anchors` as an array: start and end anchor of each curve."""
@@ -1821,6 +1622,10 @@ class VMobject(Mobject):
         --------
         :meth:`~.Mobject.interpolate`, :meth:`~.Mobject.align_data`
         """
+        # A path emptied into a group (align_data pushes its points into a
+        # submobject) and a group: neither has points to align.
+        if self.has_no_points() and mobject.has_no_points():
+            return self
         # align_data passes the other mobject of a transform, whatever its type; only
         # vectorized mobjects can be aligned with this one.
         if not isinstance(mobject, VMobject):
@@ -1941,8 +1746,12 @@ class VMobject(Mobject):
         return point
 
     def interpolate_color(
-        self, mobject1: VMobject, mobject2: VMobject, alpha: float
+        self, mobject1: Mobject, mobject2: Mobject, alpha: float
     ) -> Self:
+        if not (isinstance(mobject1, VMobject) and isinstance(mobject2, VMobject)):
+            # A group (no style of its own) on one side: this path has no points
+            # either (become, Transform), so there are no colors to interpolate.
+            return self
         for attr in ("fill", "stroke", "background_stroke"):
             setattr(
                 self,
@@ -2156,224 +1965,9 @@ class VMobject(Mobject):
         return self
 
 
-class VGroup(VMobject):
-    """A group of vectorized mobjects.
-
-    This can be used to group multiple :class:`~.VMobject` instances together
-    in order to scale, move, ... them together.
-
-    Notes
-    -----
-    When adding the same mobject more than once, repetitions are ignored.
-    Use :meth:`.Mobject.copy` to create a separate copy which can then
-    be added to the group.
-
-    Examples
-    --------
-
-    To add :class:`~.VMobject`s to a :class:`~.VGroup`, you can either use the
-    :meth:`~.VGroup.add` method, or use the `+` and `+=` operators. Similarly, you
-    can subtract elements of a VGroup via :meth:`~.VGroup.remove` method, or
-    `-` and `-=` operators:
-
-        >>> from manim import Triangle, Square, VGroup
-        >>> vg = VGroup()
-        >>> triangle, square = Triangle(), Square()
-        >>> vg.add(triangle)
-        VGroup(Triangle)
-        >>> vg + square  # a new VGroup is constructed
-        VGroup(Triangle, Square)
-        >>> vg  # not modified
-        VGroup(Triangle)
-        >>> vg += square
-        >>> vg  # modifies vg
-        VGroup(Triangle, Square)
-        >>> vg.remove(triangle)
-        VGroup(Square)
-        >>> vg - square  # a new VGroup is constructed
-        VGroup()
-        >>> vg  # not modified
-        VGroup(Square)
-        >>> vg -= square
-        >>> vg  # modifies vg
-        VGroup()
-
-    .. manim:: ArcShapeIris
-        :save_last_frame:
-
-        class ArcShapeIris(Scene):
-            def construct(self):
-                colors = [DARK_BROWN, BLUE_E, BLUE_D, BLUE_A, TEAL_B, GREEN_B, YELLOW_E]
-                radius = [1 + rad * 0.1 for rad in range(len(colors))]
-
-                circles_group = VGroup()
-
-                # zip(radius, color) makes the iterator [(radius[i], color[i]) for i in range(radius)]
-                circles_group.add(*[Circle(radius=rad, stroke_width=10, color=col)
-                                    for rad, col in zip(radius, colors)])
-                self.add(circles_group)
-
-    """
-
-    def __init__(self, *vmobjects: Mobject | Iterable[Mobject], **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.add(*vmobjects)
-
-    def __repr__(self) -> str:
-        return f"{self.__class__.__name__}({', '.join(str(mob) for mob in self.submobjects)})"
-
-    def __str__(self) -> str:
-        return (
-            f"{self.__class__.__name__} of {len(self.submobjects)} "
-            f"submobject{'' if len(self.submobjects) == 1 else 's'}"
-        )
-
-    def add(
-        self,
-        *vmobjects: Mobject | Iterable[Mobject],
-    ) -> Self:
-        """Checks if all passed elements are an instance, or iterables of VMobject and then adds them to submobjects
-
-        Parameters
-        ----------
-        vmobjects
-            List or iterable of VMobjects to add
-
-        Returns
-        -------
-        :class:`VGroup`
-
-        Raises
-        ------
-        TypeError
-            If one element of the list, or iterable is not an instance of VMobject
-
-        Examples
-        --------
-        The following example shows how to add individual or multiple `VMobject` instances through the `VGroup`
-        constructor and its `.add()` method.
-
-        .. manim:: AddToVGroup
-
-            class AddToVGroup(Scene):
-                def construct(self):
-                    circle_red = Circle(color=RED)
-                    circle_green = Circle(color=GREEN)
-                    circle_blue = Circle(color=BLUE)
-                    circle_red.shift(LEFT)
-                    circle_blue.shift(RIGHT)
-                    gr = VGroup(circle_red, circle_green)
-                    gr2 = VGroup(circle_blue) # Constructor uses add directly
-                    self.add(gr,gr2)
-                    self.wait()
-                    gr += gr2 # Add group to another
-                    self.play(
-                        gr.animate.shift(DOWN),
-                    )
-                    gr -= gr2 # Remove group
-                    self.play( # Animate groups separately
-                        gr.animate.shift(LEFT),
-                        gr2.animate.shift(UP),
-                    )
-                    self.play( #Animate groups without modification
-                        (gr+gr2).animate.shift(RIGHT)
-                    )
-                    self.play( # Animate group without component
-                        (gr-circle_red).animate.shift(RIGHT)
-                    )
-
-        A `VGroup` can be created using iterables as well. Keep in mind that all generated values from an
-        iterable must be an instance of `VMobject`. This is demonstrated below:
-
-        .. manim:: AddIterableToVGroupExample
-            :save_last_frame:
-
-            class AddIterableToVGroupExample(Scene):
-                def construct(self):
-                    v = VGroup(
-                        Square(),               # Singular VMobject instance
-                        [Circle(), Triangle()], # List of VMobject instances
-                        Dot(),
-                        (Dot() for _ in range(2)), # Iterable that generates VMobjects
-                    )
-                    v.arrange()
-                    self.add(v)
-
-        To facilitate this, the iterable is unpacked before its individual instances are added to the `VGroup`.
-        As a result, when you index a `VGroup`, you will never get back an iterable.
-        Instead, you will always receive `VMobject` instances, including those
-        that were part of the iterable/s that you originally added to the `VGroup`.
-        """
-
-        def get_type_error_message(invalid_obj, invalid_indices):
-            return (
-                "Only values of type VMobject can be added "
-                "as submobjects of VGroup, but the value "
-                f"{repr(invalid_obj)} (at index {invalid_indices[1]} of "
-                f"parameter {invalid_indices[0]}) is of type "
-                f"{type(invalid_obj).__name__}."
-            )
-
-        valid_vmobjects = []
-
-        for i, vmobject in enumerate(vmobjects):
-            if _in_vgroup_allowed(vmobject):
-                valid_vmobjects.append(vmobject)
-            elif isinstance(vmobject, Iterable) and not isinstance(vmobject, Mobject):
-                for j, subvmobject in enumerate(vmobject):
-                    if not _in_vgroup_allowed(subvmobject):
-                        raise TypeError(get_type_error_message(subvmobject, (i, j)))
-                    valid_vmobjects.append(subvmobject)
-            elif isinstance(vmobject, Iterable) and isinstance(vmobject, Mobject):
-                raise TypeError(
-                    f"{get_type_error_message(vmobject, (i, 0))} "
-                    "You can try adding this value into a Group instead."
-                )
-            else:
-                raise TypeError(get_type_error_message(vmobject, (i, 0)))
-
-        return super().add(*valid_vmobjects)
-
-    def __add__(self, vmobject: VMobject) -> Self:
-        return VGroup(*self.submobjects, vmobject)
-
-    def __iadd__(self, vmobject: VMobject) -> Self:
-        return self.add(vmobject)
-
-    def __sub__(self, vmobject: VMobject) -> Self:
-        copy = VGroup(*self.submobjects)
-        copy.remove(vmobject)
-        return copy
-
-    def __isub__(self, vmobject: VMobject) -> Self:
-        return self.remove(vmobject)
-
-    def __setitem__(self, key: int, value: VMobject | Sequence[VMobject]) -> None:
-        """Override the [] operator for item assignment.
-
-        Parameters
-        ----------
-        key
-            The index of the submobject to be assigned
-        value
-            The vmobject value to assign to the key
-
-        Returns
-        -------
-        None
-
-        Tests
-        -----
-        Check that item assignment does not raise error::
-            >>> vgroup = VGroup(VMobject())
-            >>> new_obj = VMobject()
-            >>> vgroup[0] = new_obj
-        """
-        self._assert_valid_submobjects(tuplify(value))
-        self.submobjects[key] = value
-
-    def __getitem__(self, key: int | slice) -> VMobject | MeshMobject:
-        return cast("VMobject | MeshMobject", super().__getitem__(key))
+#: Another name of :class:`.Group`, which holds any mobjects (vectorized or not)
+#: and styles the members that have a style.
+VGroup = Group
 
 
 class VDict(VMobject):
@@ -2770,12 +2364,16 @@ class CurvesAsSubmobjects(VGroup):
 
     def __init__(self, vmobject: VMobject, **kwargs) -> None:
         super().__init__(**kwargs)
-        tuples = vmobject.get_cubic_bezier_tuples()
-        for tup in tuples:
-            part = VMobject()
-            part.set_points(tup)
-            part.match_style(vmobject)
-            self.add(part)
+        # A group gives the curves of its paths.
+        paths = [
+            m for m in vmobject.family_members_with_points() if isinstance(m, VMobject)
+        ]
+        for path in paths:
+            for tup in path.get_cubic_bezier_tuples():
+                part = VMobject()
+                part.set_points(tup)
+                part.match_style(path)
+                self.add(part)
 
     def point_from_proportion(self, alpha: float) -> Point3D:
         """Gets the point at a proportion along the path of the :class:`CurvesAsSubmobjects`.

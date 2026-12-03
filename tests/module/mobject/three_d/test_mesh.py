@@ -306,14 +306,13 @@ def test_coloring_a_smooth_surface_by_value_keeps_where_it_was_moved():
     np.testing.assert_allclose(surface.get_center(), center)
 
 
-def test_meshes_can_be_in_vector_groups():
+def test_groups_hold_meshes_and_style_them():
     group = VGroup(Square(), Sphere(), Dot3D())
 
     group.set_color(RED)
 
     assert group[1].fill_color == RED
-    with pytest.raises(TypeError, match="Group instead"):
-        VGroup(Square(), Mobject())
+    VGroup(Square(), Mobject())  # any mobject
 
 
 def test_surfaces_are_smooth_and_without_outlines_unless_asked():
@@ -321,22 +320,6 @@ def test_surfaces_are_smooth_and_without_outlines_unless_asked():
     checkered = Surface(
         lambda u, v: [u, v, 0], resolution=4, checkerboard_colors=[RED, BLUE]
     )
-
-
-def test_meshes_and_vmobjects_implement_the_vgroup_member_interface():
-    # Review of #5175: what a VGroup asks of its members is VGroupMember; meshes
-    # have all of it.
-    from manim.mobject.types.vectorized_mobject import VGroupMember
-
-    methods = [
-        name
-        for name in vars(VGroupMember)
-        if not name.startswith("_") and callable(getattr(VGroupMember, name))
-    ]
-    assert "match_style" in methods
-    for cls in (VMobject, MeshMobject):
-        assert cls._can_be_in_vgroup
-        assert [m for m in methods if not callable(getattr(cls, m, None))] == []
 
 
 VGROUPS_WITH_MESHES = {

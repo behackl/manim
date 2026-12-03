@@ -70,6 +70,7 @@ from manimpango import MarkupUtils, PangoUtils, TextSetting
 from manim._config import config, logger
 from manim.constants import *
 from manim.mobject.geometry.arc import Dot
+from manim.mobject.mobject import Mobject
 from manim.mobject.svg.svg_mobject import SVGMobject
 from manim.mobject.types.vectorized_mobject import VGroup, VMobject
 from manim.typing import Point3D
@@ -87,7 +88,7 @@ TEXT2SVG_ADJUSTMENT_FACTOR = 4.8
 __all__ = ["Text", "Paragraph", "MarkupText", "register_font"]
 
 
-def remove_invisible_chars(mobject: VMobject) -> VMobject:
+def remove_invisible_chars(mobject: Mobject) -> VGroup:
     """Function to remove unwanted invisible characters from some mobjects.
 
     Parameters

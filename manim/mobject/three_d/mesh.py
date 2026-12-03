@@ -24,13 +24,8 @@ from PIL import Image
 
 from manim.appearance.material import Material, PbrMaterial, interpolate_material
 from manim.appearance.paint import Paint
-from manim.mobject.mobject import Mobject
-from manim.mobject.types.vectorized_mobject import (
-    VGroup,
-    VGroupMember,
-    VMobject,
-    _match_submobject_styles,
-)
+from manim.mobject.mobject import Mobject, _match_submobject_styles
+from manim.mobject.types.vectorized_mobject import VGroup, VMobject
 from manim.utils._mesh_faces import faces_or_triangles
 from manim.utils.color import (
     BLUE_D,
@@ -73,7 +68,8 @@ def _first(value: Any) -> Any:
 
 
 def _first_stop(
-    color: ParsableManimColor | Paint | None, opacity: float | None
+    color: ParsableManimColor | Iterable[ParsableManimColor] | Paint | None,
+    opacity: float | Iterable[float] | None,
 ) -> tuple[ParsableManimColor | None, float | None]:
     """The color and opacity a mesh takes from a style: of a :class:`.Paint` (as
     :meth:`.VMobject.get_style` gives fills and strokes), its first stop, with its
@@ -81,7 +77,8 @@ def _first_stop(
     """
     if isinstance(color, Paint):
         first = color.rgbas[0]
-        return ManimColor(first[:3]), (float(first[3]) if opacity is None else opacity)
+        own = float(first[3])
+        return ManimColor(first[:3]), own if opacity is None else _first(opacity)
     return _first(color), _first(opacity)
 
 
@@ -110,9 +107,6 @@ class MeshMobject(Mobject):
         The outlines of the faces (see :attr:`faces`); no outlines by default.
     """
 
-    # Meshes implement VGroupMember, the styling methods groups call on their
-    # members, so they can be in a VGroup (spheres as the vertices of a graph).
-    _can_be_in_vgroup = True
     #: Vertex indices, three per triangle (int32, as renderers upload them).
     triangles: ArrayField[TriangleIndices_Array] = ArrayField(np.int32)
     #: Polygons, as vertex indices in order around each, that the mesh is made of
@@ -176,14 +170,14 @@ class MeshMobject(Mobject):
                 # set_fill takes an opacity on meshes and paths alike; set_color of
                 # a VMobject has none.
                 submob.set_color(color, family=True)
-                if alpha is not None:
+                if alpha is not None and submob in self._submobjects_styled("set_fill"):
                     submob.set_fill(opacity=alpha, family=True)
         return self
 
     def set_fill(
         self,
-        color: ParsableManimColor | None = None,
-        opacity: float | None = None,
+        color: ParsableManimColor | Iterable[ParsableManimColor] | None = None,
+        opacity: float | Iterable[float] | None = None,
         family: bool = True,
     ) -> Self:
         """Set one color, or one opacity, for the whole mesh (and, with
@@ -197,7 +191,7 @@ class MeshMobject(Mobject):
             self.set_opacity(opacity, family=family)
         return self
 
-    def set_style(
+    def set_style(  # type: ignore[override]
         self,
         fill_color: ParsableManimColor | None = None,
         fill_opacity: float | None = None,
@@ -239,14 +233,13 @@ class MeshMobject(Mobject):
             "stroke_opacity": self.stroke_opacity,
         }
 
-    def match_style(self, mobject: VGroupMember, family: bool = True) -> Self:
+    def match_style(self, mobject: Mobject, family: bool = True) -> Self:
         """Take the fill and outline of ``mobject``, a mesh or a :class:`.VMobject`;
         with ``family``, match up the submobjects as well as possible.
         """
         self.set_style(**mobject.get_style(simple=True), family=False)
         if family:
-            assert isinstance(mobject, Mobject)
-            _match_submobject_styles(self, self.submobjects, mobject)
+            _match_submobject_styles(self.submobjects, mobject)
         return self
 
     @property
@@ -292,7 +285,7 @@ class MeshMobject(Mobject):
         rgbas[:, 3] = opacity
         self.rgbas = rgbas
         if family:
-            for submob in self.submobjects:
+            for submob in self._submobjects_styled("set_opacity"):
                 submob.set_opacity(opacity, family=True)
         return self
 
@@ -304,9 +297,9 @@ class MeshMobject(Mobject):
 
     def set_stroke(
         self,
-        color: ParsableManimColor | None = None,
+        color: ParsableManimColor | Iterable[ParsableManimColor] | None = None,
         width: float | None = None,
-        opacity: float | None = None,
+        opacity: float | Iterable[float] | None = None,
         background: bool = False,
         family: bool = True,
     ) -> Self:
@@ -315,11 +308,10 @@ class MeshMobject(Mobject):
         opacities (a gradient), they take the first.
         """
         if family:
-            for submob in self.submobjects:
-                if hasattr(submob, "set_stroke"):
-                    submob.set_stroke(
-                        color, width, opacity, background=background, family=True
-                    )
+            for submob in self._submobjects_styled("set_stroke"):
+                submob.set_stroke(
+                    color, width, opacity, background=background, family=True
+                )
         if background:
             return self
         color, opacity = _first_stop(color, opacity)
@@ -425,9 +417,10 @@ class MeshMobject(Mobject):
 
     def set_material(self, material: Material, family: bool = True) -> Self:
         """Set how the mesh (and, with ``family``, its submeshes) is lit."""
-        for mob in self.get_family() if family else [self]:
-            if isinstance(mob, MeshMobject):
-                mob.material = material
+        self.material = material
+        if family:
+            for submob in self._submobjects_styled("set_material"):
+                submob.set_material(material, family=True)
         return self
 
     def pointwise_become_partial(self, mobject: Mobject, a: float, b: float) -> Self:

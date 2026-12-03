@@ -18,9 +18,10 @@ from collections.abc import Callable, Iterable, Iterator, MutableSet, Sequence
 from contextlib import suppress
 from functools import partialmethod, reduce
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, cast, overload
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, cast, overload
 
 import numpy as np
+from typing_extensions import TypeVar
 
 from manim.data_structures import MethodWithArgs
 
@@ -39,6 +40,7 @@ from ..utils.color import (
 from ..utils.exceptions import MultiAnimationOverrideException
 from ..utils.iterables import (
     list_difference_update,
+    make_even,
     remove_list_redundancies,
 )
 from ..utils.paths import straight_path
@@ -74,6 +76,7 @@ if TYPE_CHECKING:
     )
 
     from ..animation.animation import Animation
+    from ..appearance.material import Material
     from ..camera import Camera
     from ..renderer.protocol import RendererFactory
 
@@ -155,6 +158,39 @@ _IMMUTABLE_TYPES = (
 )
 
 
+def _has_style_method(mobject: Mobject, method: str) -> bool:
+    """Whether ``mobject``'s class has a ``method`` of its own: a style of its own,
+    not the one of :class:`Mobject` that applies to the family.
+    """
+    return getattr(type(mobject), method) is not getattr(Mobject, method)
+
+
+def _has_own(mobject: Mobject, name: str) -> bool:
+    """Whether ``mobject`` has the attribute ``name`` itself (on its class or in its
+    ``__dict__``), not one :meth:`Mobject.__getattr__` makes up for ``get_*`` and
+    ``set_*`` names.
+    """
+    return name in mobject.__dict__ or any(
+        name in vars(k) for k in type(mobject).__mro__
+    )
+
+
+def _match_submobject_styles(submobjects: Sequence[Mobject], other: Mobject) -> None:
+    """Match the styles of ``submobjects`` to those of ``other``'s submobjects, or
+    to ``other`` itself if it has none; members without a style are skipped.
+    """
+    if not submobjects:
+        return
+    others = other.submobjects or [other]
+    for sm1, sm2 in zip(*make_even(list(submobjects), others), strict=True):
+        if _has_any_style(sm1):
+            sm1.match_style(sm2)
+
+
+def _has_any_style(mobject: Mobject) -> bool:
+    return any(_has_style_method(m, "match_style") for m in mobject.get_family())
+
+
 class Mobject:
     """Mathematical Object: base class for objects that can be displayed on screen.
 
@@ -179,11 +215,6 @@ class Mobject:
     """
 
     points: ArrayField[Point3D_Array] = ArrayField(np.float64)
-    #: Whether instances may be submobjects of a :class:`.VGroup` (and any VMobject):
-    #: true for classes that implement :class:`.VGroupMember`, the styling methods
-    #: groups call on their members, which are VMobjects and meshes. A class flag,
-    #: as ``_accepts_submobject`` asks it for every member.
-    _can_be_in_vgroup: ClassVar[bool] = False
     z_index: Field[float] = Field()
     #: Whether the mobject is drawn as if the camera were at its default position
     #: (see :meth:`fix_in_frame`).
@@ -1592,6 +1623,7 @@ class Mobject:
     def scale(
         self,
         scale_factor: float,
+        scale_stroke: bool = False,
         *,
         about_point: Point3DLike | None = None,
         about_edge: Vector3DLike | None = None,
@@ -1606,6 +1638,10 @@ class Mobject:
             The scaling factor :math:`\alpha`. If :math:`0 < |\alpha| < 1`, the mobject
             will shrink, and for :math:`|\alpha| > 1` it will grow. Furthermore,
             if :math:`\alpha < 0`, the mobject is also flipped.
+        scale_stroke
+            Whether outlines are scaled too: each mobject of the family with an
+            outline keeps its width relative to its size (a 2 wide outline scaled
+            by 0.5 becomes 1 wide; 0 stays 0).
         about_point
             The point about which to apply the scaling.
         about_edge
@@ -1637,10 +1673,18 @@ class Mobject:
         :meth:`move_to`
 
         """
+        if scale_stroke:
+            for mob in self.get_family():
+                mob._scale_strokes(abs(scale_factor))
         self.apply_points_function_about_point(
             lambda points: scale_factor * points, about_point, about_edge
         )
         return self
+
+    def _scale_strokes(self, factor: float) -> None:
+        """Scale this mobject's own outline widths (``scale(scale_stroke=True)``);
+        mobjects with outlines override this.
+        """
 
     def rotate_about_origin(self, angle: float, axis: Vector3DLike = OUT) -> Self:
         """Rotates the :class:`~.Mobject` about the ORIGIN, which is at [0,0,0]."""
@@ -1712,11 +1756,18 @@ class Mobject:
         :class:`~.Rotating`, :class:`~.Rotate`, :attr:`~.Mobject.animate`, :meth:`apply_points_function_about_point`
 
         """
+        for mob in self.get_family():
+            mob._turn_paints(angle, axis)
         rot_matrix = rotation_matrix(angle, axis)
         self.apply_points_function_about_point(
             lambda points: np.dot(points, rot_matrix.T), about_point, about_edge
         )
         return self
+
+    def _turn_paints(self, angle: float, axis: Vector3DLike) -> None:
+        """Turn this mobject's own paints by a rotation (part of :meth:`rotate`);
+        mobjects with paints that have a direction override this.
+        """
 
     def flip(
         self,
@@ -2435,6 +2486,145 @@ class Mobject:
                 submob.fade(darkness, family)
         return self
 
+    # Styles: fill, outline, opacity, material. A mobject that has a style overrides
+    # these methods for itself; here they apply to the members of the family that
+    # have it (a group styles its members), and raise if none has.
+
+    def _styled(self, method: str, family: bool) -> list[Mobject]:
+        """The mobjects of the family (or only this one) with their own ``method``.
+
+        Raises
+        ------
+        TypeError
+            If none has it: images have no fill, for instance.
+        """
+        members = self.get_family() if family else [self]
+        found = [mob for mob in members if _has_style_method(mob, method)]
+        # A group with nothing but groups in it (or empty) has nothing to style,
+        # which is not a mistake; a group alone (family=False) has no style.
+        if not found and (
+            not family or any(not isinstance(mob, Group) for mob in members)
+        ):
+            raise TypeError(
+                f"{type(self).__name__} has no {method.removeprefix('set_')}"
+                f"{' (nor do its submobjects)' if family else ''}: "
+                f"{method}() does not apply to it."
+            )
+        return found
+
+    def _first_styled(self, method: str) -> Mobject:
+        """The first mobject of the family with its own ``method`` (a getter)."""
+        found = self._styled(method, family=True)
+        if not found:
+            raise TypeError(f"{type(self).__name__} has no mobjects with a style.")
+        return found[0]
+
+    def _submobjects_styled(self, method: str) -> list[Mobject]:
+        """The submobjects with ``method`` somewhere in their family: those a
+        mobject that has the style passes it on to (an image in a path's family
+        has no fill, and is skipped).
+        """
+        return [
+            sm
+            for sm in self.submobjects
+            if any(_has_style_method(m, method) for m in sm.get_family())
+        ]
+
+    def set_fill(
+        self,
+        color: ParsableManimColor | Iterable[ParsableManimColor] | None = None,
+        opacity: float | Iterable[float] | None = None,
+        family: bool = True,
+    ) -> Self:
+        """Set the fill of the mobjects of the family that have one (paths, meshes);
+        a group fills its members.
+
+        Raises
+        ------
+        TypeError
+            If no mobject of the family has a fill.
+        """
+        for mob in self._styled("set_fill", family):
+            mob.set_fill(color, opacity, family=False)
+        return self
+
+    def set_stroke(
+        self,
+        color: ParsableManimColor | Iterable[ParsableManimColor] | None = None,
+        width: float | None = None,
+        opacity: float | Iterable[float] | None = None,
+        background: bool = False,
+        family: bool = True,
+    ) -> Self:
+        """Set the outline of the mobjects of the family that have one."""
+        for mob in self._styled("set_stroke", family):
+            mob.set_stroke(color, width, opacity, background, family=False)
+        return self
+
+    def set_background_stroke(self, **kwargs: Any) -> Self:
+        """Set the background outline of the mobjects of the family that have one."""
+        return self.set_stroke(**kwargs, background=True)
+
+    def set_style(self, *args: Any, family: bool = True, **style: Any) -> Self:
+        """Set fill and outline (as :meth:`get_style` gives them) on the mobjects of
+        the family that have a style.
+        """
+        for mob in self._styled("set_style", family):
+            mob.set_style(*args, **style, family=False)
+        return self
+
+    def get_style(self, simple: bool = False) -> dict[str, Any]:
+        """The style of the first mobject of the family that has one."""
+        return self._first_styled("get_style").get_style(simple=simple)
+
+    def match_style(self, mobject: Mobject, family: bool = True) -> Self:
+        """Take the style of ``mobject``: each submobject that of the matching
+        submobject of ``mobject`` (or of ``mobject`` itself, if it has none).
+        """
+        self._styled("match_style", family)  # raises if nothing has a style
+        _match_submobject_styles(self.submobjects, mobject)
+        return self
+
+    def set_opacity(self, opacity: float, family: bool = True) -> Self:
+        """Set the opacity of the mobjects of the family that have one."""
+        for mob in self._styled("set_opacity", family):
+            mob.set_opacity(opacity, family=False)
+        return self
+
+    def set_material(self, material: Material, family: bool = True) -> Self:
+        """Set how the mobjects of the family that are lit (paths, meshes) are lit."""
+        for mob in self._styled("set_material", family):
+            mob.set_material(material, family=False)
+        return self
+
+    def set_sort_by_depth(self, value: bool = True, family: bool = True) -> Self:
+        """Let a perspective camera order the paths of the family by depth (see
+        :meth:`.VMobject.set_sort_by_depth`).
+        """
+        for mob in self._styled("set_sort_by_depth", family):
+            mob.set_sort_by_depth(value, family=False)
+        return self
+
+    def get_fill_color(self) -> ManimColor | None:
+        """The fill color of the first mobject of the family that has a fill."""
+        return self._first_styled("get_fill_color").get_fill_color()
+
+    def get_fill_opacity(self) -> float:
+        """The fill opacity of the first mobject of the family that has a fill."""
+        return float(self._first_styled("get_fill_opacity").get_fill_opacity())
+
+    def get_stroke_color(self) -> ManimColor | None:
+        """The outline color of the first mobject of the family with an outline."""
+        return self._first_styled("get_stroke_color").get_stroke_color()
+
+    def get_stroke_width(self) -> float:
+        """The outline width of the first mobject of the family with an outline."""
+        return float(self._first_styled("get_stroke_width").get_stroke_width())
+
+    def get_stroke_opacity(self) -> float:
+        """The outline opacity of the first mobject of the family with an outline."""
+        return float(self._first_styled("get_stroke_opacity").get_stroke_opacity())
+
     def get_color(self) -> ManimColor:
         """Returns the color of the :class:`~.Mobject`
 
@@ -2541,7 +2731,22 @@ class Mobject:
     # Getters
 
     def get_points_defining_boundary(self) -> Point3D_Array:
-        return self.get_all_points()
+        """The points the bounding box is made of: those of each mobject of the
+        family that define its own boundary (the anchors of paths, not their
+        handles).
+        """
+        parts = [
+            p for p in (m._own_boundary_points() for m in self.get_family()) if len(p)
+        ]
+        if not parts:
+            return np.zeros((0, self.dim))
+        return np.concatenate(parts) if len(parts) > 1 else parts[0]
+
+    def _own_boundary_points(self) -> Point3D_Array:
+        """The points of this mobject (not its submobjects') that define its
+        boundary.
+        """
+        return self.points
 
     def get_num_points(self) -> int:
         return len(self.points)
@@ -2872,7 +3077,7 @@ class Mobject:
             >>> vg = VGroup(s, r)
             >>> gr = Group(vg, m, v)
             >>> gr.get_family()
-            [Group, VGroup(Square, Rectangle), Square, Rectangle, Mobject, VMobject]
+            [Group(Group of 2 submobjects, Mobject, VMobject), Group(Square, Rectangle), Square, Rectangle, Mobject, VMobject]
 
         See also
         --------
@@ -3817,19 +4022,249 @@ class Mobject:
         return self
 
 
-class Group(Mobject):
-    """Groups together multiple :class:`Mobjects <.Mobject>`.
+#: The type of a group's members.
+M = TypeVar("M", bound=Mobject, default=Mobject, covariant=True)
+
+# Style arguments a group passes on to its members (a group has no style itself).
+_MEMBER_STYLE_KEYS = frozenset(
+    {
+        "fill_color",
+        "fill_opacity",
+        "stroke_color",
+        "stroke_width",
+        "stroke_opacity",
+        "background_stroke_color",
+        "background_stroke_width",
+        "background_stroke_opacity",
+    }
+)
+
+
+class Group(Mobject, Generic[M]):
+    """A group of mobjects, moved, styled and animated together.
+
+    A group holds any mobjects: paths, meshes, images, other groups. It has no
+    geometry and no style of its own. Styling methods (``set_fill``,
+    ``set_stroke``, ``set_opacity``, ``set_material``, ...) apply to the members
+    that have that style, and raise only if none has it. Getters
+    (``get_fill_color``, ...) give the value of the first member that has it.
+
+    Style arguments (``fill_color``, ``stroke_width``, ...) are applied to the
+    members given to the constructor.
+
+    A group is generic in its members' type: ``Group(Square(), Circle())`` is a
+    ``Group[Square | Circle]``, so ``group[0]`` and ``for m in group`` have the
+    members' type.
 
     Notes
     -----
     When adding the same mobject more than once, repetitions are ignored.
     Use :meth:`.Mobject.copy` to create a separate copy which can then
     be added to the group.
+
+    Examples
+    --------
+    ::
+
+        >>> from manim import Group, Square, Sphere, RED
+        >>> group = Group(Square(), Sphere()).set_fill(RED)
+        >>> group[1].fill_color.to_hex()
+        '#FC6255'
+
+    Members are added with :meth:`add`, ``+`` and ``+=``, and removed with
+    :meth:`~.Mobject.remove`, ``-`` and ``-=``; ``+`` and ``-`` make a new group::
+
+        >>> from manim import Triangle
+        >>> group = Group()
+        >>> triangle, square = Triangle(), Square()
+        >>> group.add(triangle)
+        Group(Triangle)
+        >>> group + square
+        Group(Triangle, Square)
+        >>> group
+        Group(Triangle)
+        >>> group += square
+        >>> group
+        Group(Triangle, Square)
+        >>> group - square
+        Group(Triangle)
+
+    .. manim:: ArcShapeIris
+        :save_last_frame:
+
+        class ArcShapeIris(Scene):
+            def construct(self):
+                colors = [DARK_BROWN, BLUE_E, BLUE_D, BLUE_A, TEAL_B, GREEN_B, YELLOW_E]
+                radius = [1 + rad * 0.1 for rad in range(len(colors))]
+
+                circles_group = Group()
+                circles_group.add(
+                    *[
+                        Circle(radius=rad, stroke_width=10, color=col)
+                        for rad, col in zip(radius, colors)
+                    ]
+                )
+                self.add(circles_group)
     """
 
-    def __init__(self, *mobjects: Any, **kwargs: Any) -> None:
+    def __init__(self, *mobjects: M | Iterable[M], **kwargs: Any) -> None:
+        style = {k: kwargs.pop(k) for k in list(kwargs) if k in _MEMBER_STYLE_KEYS}
         super().__init__(**kwargs)
         self.add(*mobjects)
+        if style and self.submobjects:
+            self.set_style(**style)
+
+    def add(self, *mobjects: Mobject | Iterable[Mobject]) -> Self:
+        """Add mobjects, or iterables of them (which are unpacked), as members.
+
+        See :meth:`.Mobject.add`.
+
+        Raises
+        ------
+        TypeError
+            If a value is not a mobject (nor an iterable of them).
+
+        Examples
+        --------
+        .. manim:: AddToGroup
+
+            class AddToGroup(Scene):
+                def construct(self):
+                    circle_red = Circle(color=RED).shift(LEFT)
+                    circle_green = Circle(color=GREEN)
+                    circle_blue = Circle(color=BLUE).shift(RIGHT)
+                    gr = Group(circle_red, circle_green)
+                    gr2 = Group(circle_blue)
+                    self.add(gr, gr2)
+                    self.wait()
+                    gr += gr2  # add a group to another
+                    self.play(gr.animate.shift(DOWN))
+                    gr -= gr2  # remove it
+                    self.play(gr.animate.shift(LEFT), gr2.animate.shift(UP))
+                    self.play((gr + gr2).animate.shift(RIGHT))
+                    self.play((gr - circle_red).animate.shift(RIGHT))
+
+        Iterables are unpacked, so indexing a group gives mobjects, never the
+        iterables they came in:
+
+        .. manim:: AddIterableToGroupExample
+            :save_last_frame:
+
+            class AddIterableToGroupExample(Scene):
+                def construct(self):
+                    group = Group(
+                        Square(),
+                        [Circle(), Triangle()],
+                        Dot(),
+                        (Dot() for _ in range(2)),
+                    )
+                    group.arrange()
+                    self.add(group)
+        """
+        return super().add(*_flatten_members(mobjects, type(self).__name__))
+
+    def __iter__(self) -> Iterator[M]:
+        return iter(self.submobjects)  # type: ignore[arg-type]
+
+    def __len__(self) -> int:
+        return len(self.submobjects)
+
+    @overload
+    def __getitem__(self, index: int) -> M: ...
+    @overload
+    def __getitem__(self, index: slice) -> Group[M]: ...
+    def __getitem__(self, index: Any) -> Any:
+        if isinstance(index, slice):
+            return self.get_group_class()(*self.submobjects[index])
+        return self.submobjects[index]
+
+    def __setitem__(self, index: int, value: Mobject) -> None:
+        self._assert_valid_submobjects([value])
+        self.submobjects[index] = value
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({', '.join(str(m) for m in self.submobjects)})"
+
+    def __str__(self) -> str:
+        count = len(self.submobjects)
+        return f"{type(self).__name__} of {count} submobject{'' if count == 1 else 's'}"
+
+    def __add__(self, mobject: Mobject) -> Group:  # type: ignore[override]
+        return Group(*self.submobjects, mobject)
+
+    def __iadd__(self, mobject: Mobject) -> Self:
+        return self.add(mobject)
+
+    def __sub__(self, mobject: Mobject) -> Group:  # type: ignore[override]
+        copy = Group(*self.submobjects)
+        copy.remove(mobject)
+        return copy
+
+    def __isub__(self, mobject: Mobject) -> Self:
+        return self.remove(mobject)
+
+    def interpolate_color(
+        self, mobject1: Mobject, mobject2: Mobject, alpha: float
+    ) -> Self:
+        # A group has no colors of its own; its members interpolate theirs.
+        return self
+
+    def point_from_proportion(self, alpha: float) -> Point3D:
+        raise TypeError(_not_a_path(self, "point_from_proportion"))
+
+    def __getattr__(self, name: str) -> Any:
+        # A group is not a path: point to the members for the methods of paths.
+        from manim.mobject.types.vectorized_mobject import VMobject
+
+        if not name.startswith("_") and name in _path_only_methods(VMobject):
+            raise AttributeError(
+                _not_a_path(self, name, callable(getattr(VMobject, name, None)))
+            )
+        return super().__getattr__(name)
+
+
+def _path_only_methods(path_class: type[Mobject]) -> frozenset[str]:
+    """The methods a path has and a group does not."""
+    return frozenset(n for n in dir(path_class) if not hasattr(Mobject, n))
+
+
+def _not_a_path(group: Group, name: str, method: bool = True) -> str:
+    what, use = (f"{name}()", f"{name}(...)") if method else (name, name)
+    return (
+        f"{type(group).__name__} is a group, not a path: {what} belongs to paths "
+        f"(VMobject). Use a member (group[0].{use}), or make one path of the "
+        "members' curves (VMobject().append_points(...))."
+    )
+
+
+def _flatten_members(items: Iterable[Any], group: str) -> list[Mobject]:
+    """``items`` with iterables that are not mobjects unpacked one level.
+
+    Raises
+    ------
+    TypeError
+        For a value that is neither a mobject nor an iterable of them, naming
+        where it was.
+    """
+    members: list[Mobject] = []
+    for i, item in enumerate(items):
+        if isinstance(item, Mobject):
+            members.append(item)
+        elif isinstance(item, Iterable) and not isinstance(item, (str, bytes)):
+            for j, inner in enumerate(item):
+                if not isinstance(inner, Mobject):
+                    raise TypeError(
+                        f"Only mobjects can be added to {group}, but the value "
+                        f"{inner!r} (at index {j} of parameter {i}) is of type "
+                        f"{type(inner).__name__}."
+                    )
+                members.append(inner)
+        else:
+            raise TypeError(
+                f"Only mobjects can be added to {group}, but the value {item!r} "
+                f"(at index 0 of parameter {i}) is of type {type(item).__name__}."
+            )
+    return members
 
 
 class _AnimationBuilder:

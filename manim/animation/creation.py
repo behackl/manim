@@ -83,7 +83,6 @@ import numpy as np
 
 if TYPE_CHECKING:
     from manim.mobject.text.text_mobject import Text
-    from manim.mobject.three_d.mesh import MeshMobject
     from manim.scene.scene import Scene
 
 from manim.constants import RIGHT, TAU
@@ -92,7 +91,7 @@ from manim.utils.color import ManimColor
 from .._config import config
 from ..animation.animation import Animation
 from ..animation.composition import Succession
-from ..mobject.mobject import Group, Mobject
+from ..mobject.mobject import Group, Mobject, _has_own, _has_style_method
 from ..mobject.types.vectorized_mobject import VMobject
 from ..utils.bezier import integer_interpolate
 from ..utils.rate_functions import double_smooth, linear
@@ -114,12 +113,19 @@ class ShowPartial(Animation):
 
     def __init__(
         self,
-        mobject: VMobject | MeshMobject | None,
+        mobject: Mobject | None,
         **kwargs,
     ):
-        pointwise = getattr(mobject, "pointwise_become_partial", None)
-        if not callable(pointwise):
-            raise TypeError(f"{self.__class__.__name__} only works for VMobjects.")
+        # What is drawn in part are the members with points (a group has none);
+        # paths, meshes and point clouds can be.
+        drawn = [] if mobject is None else mobject.family_members_with_points()
+        if mobject is None or not all(
+            _has_own(mob, "pointwise_become_partial") for mob in drawn or [mobject]
+        ):
+            raise TypeError(
+                f"{self.__class__.__name__} only works for mobjects drawn in part: "
+                "paths, meshes, point clouds, and groups of them."
+            )
         super().__init__(mobject, **kwargs)
 
     def interpolate_submobject(
@@ -165,7 +171,7 @@ class Create(ShowPartial):
 
     def __init__(
         self,
-        mobject: VMobject | MeshMobject,
+        mobject: Mobject,
         lag_ratio: float = 1.0,
         introducer: bool = True,
         **kwargs,
@@ -195,7 +201,7 @@ class Uncreate(Create):
 
     def __init__(
         self,
-        mobject: VMobject,
+        mobject: Mobject,
         reverse_rate_function: bool = True,
         remover: bool = True,
         **kwargs,
@@ -223,7 +229,7 @@ class DrawBorderThenFill(Animation):
 
     def __init__(
         self,
-        vmobject: VMobject,
+        vmobject: Mobject,
         run_time: float = 2,
         rate_func: Callable[[float], float] = double_smooth,
         stroke_width: float = 2,
@@ -243,11 +249,18 @@ class DrawBorderThenFill(Animation):
         self.outline = self.get_outline()
 
     def _typecheck_input(self, mobject: Mobject | None) -> None:
-        # The outline is drawn with VMobject styling (set_stroke, match_style): other
-        # mobjects would fail with an AttributeError in the middle of the animation.
-        if not isinstance(mobject, VMobject):
+        # The outline is drawn in part and then filled: every mobject with points
+        # must be drawable in part and have an outline and a fill (paths, meshes).
+        drawn = [] if mobject is None else mobject.family_members_with_points()
+        # With nothing to draw yet (an empty Text), the mobject itself must be one.
+        if mobject is None or not all(
+            _has_own(mob, "pointwise_become_partial")
+            and _has_style_method(mob, "set_fill")
+            for mob in drawn or [mobject]
+        ):
             raise TypeError(
-                f"{self.__class__.__name__} only works for vectorized Mobjects"
+                f"{self.__class__.__name__} only works for vectorized Mobjects, "
+                "meshes, and groups of them"
             )
 
     def begin(self) -> None:
@@ -317,7 +330,7 @@ class Write(DrawBorderThenFill):
 
     def __init__(
         self,
-        vmobject: VMobject,
+        vmobject: Mobject,
         rate_func: Callable[[float], float] = linear,
         reverse: bool = False,
         **kwargs,
@@ -398,7 +411,7 @@ class Unwrite(Write):
 
     def __init__(
         self,
-        vmobject: VMobject,
+        vmobject: Mobject,
         rate_func: Callable[[float], float] = linear,
         reverse: bool = True,
         **kwargs,

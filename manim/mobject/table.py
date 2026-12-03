@@ -81,6 +81,7 @@ from ..animation.animation import Animation
 from ..animation.composition import AnimationGroup
 from ..animation.creation import Create, Write
 from ..animation.fading import FadeIn
+from ..mobject.mobject import Mobject
 from ..mobject.types.vectorized_mobject import VGroup, VMobject
 from ..utils.color import BLACK, PURE_YELLOW, ManimColor, ParsableManimColor
 
@@ -214,7 +215,7 @@ class Table(VGroup):
             [float | str | VMobject],
             VMobject,
         ]
-        | type[VMobject] = Paragraph,
+        | type[Mobject] = Paragraph,
         element_to_mobject_config: dict = {},
         arrange_in_grid_config: dict = {},
         line_config: dict = {},
@@ -248,7 +249,7 @@ class Table(VGroup):
                 raise ValueError("Not all rows in table have the same length.")
 
         super().__init__(**kwargs)
-        mob_table: list[list[VMobject]] = self._table_to_mob_table(table_data)
+        mob_table: list[list[Mobject]] = self._table_to_mob_table(table_data)
         self.elements_without_labels = VGroup(*it.chain(*mob_table))
         mob_table = self._add_labels(mob_table)
         self._organize_mob_table(mob_table)
@@ -270,7 +271,7 @@ class Table(VGroup):
     def _table_to_mob_table(
         self,
         table: Iterable[Iterable[float | str | VMobject]],
-    ) -> list[list[VMobject]]:
+    ) -> list[list[Mobject]]:
         """Initializes the entries of ``table`` as :class:`~.VMobject`.
 
         Parameters
@@ -294,7 +295,7 @@ class Table(VGroup):
             for row in table
         ]
 
-    def _organize_mob_table(self, table: Sequence[Sequence[VMobject]]) -> VGroup:
+    def _organize_mob_table(self, table: Sequence[Sequence[Mobject]]) -> VGroup:
         """Arranges the :class:`~.VMobject` of ``table`` in a grid.
 
         Parameters
@@ -320,7 +321,7 @@ class Table(VGroup):
         )
         return help_table
 
-    def _add_labels(self, mob_table: list[list[VMobject]]) -> list[list[VMobject]]:
+    def _add_labels(self, mob_table: list[list[Mobject]]) -> list[list[Mobject]]:
         """Adds labels to an in a grid arranged :class:`~.VGroup`.
 
         Parameters
@@ -339,15 +340,15 @@ class Table(VGroup):
         if self.col_labels is not None:
             if self.row_labels is not None:
                 if self.top_left_entry is not None:
-                    col_labels = [self.top_left_entry] + self.col_labels
+                    col_labels: list[Mobject] = [self.top_left_entry, *self.col_labels]
                     mob_table.insert(0, col_labels)
                 else:
                     # Placeholder to use arrange_in_grid if top_left_entry is not set.
                     dummy_mobject = VMobject()
-                    col_labels = [dummy_mobject] + self.col_labels
+                    col_labels = [dummy_mobject, *self.col_labels]
                     mob_table.insert(0, col_labels)
             else:
-                mob_table.insert(0, self.col_labels)
+                mob_table.insert(0, list(self.col_labels))
         return mob_table
 
     def _add_horizontal_lines(self) -> Table:
@@ -922,10 +923,10 @@ class Table(VGroup):
     def create(
         self,
         lag_ratio: float = 1,
-        line_animation: Callable[[VMobject | VGroup], Animation] = Create,
-        label_animation: Callable[[VMobject | VGroup], Animation] = Write,
-        element_animation: Callable[[VMobject | VGroup], Animation] = Create,
-        entry_animation: Callable[[VMobject | VGroup], Animation] = FadeIn,
+        line_animation: Callable[[Mobject], Animation] = Create,
+        label_animation: Callable[[Mobject], Animation] = Write,
+        element_animation: Callable[[Mobject], Animation] = Create,
+        entry_animation: Callable[[Mobject], Animation] = FadeIn,
         **kwargs: Any,
     ) -> AnimationGroup:
         """Customized create-type function for tables.

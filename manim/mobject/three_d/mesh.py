@@ -222,8 +222,10 @@ class MeshMobject(_MatrixPlaced, Mobject):
 
     def _own_points(self) -> Point3D_Array:
         """The points, or none while the constructor has not set them yet."""
-        points: Point3D_Array | None = self.__dict__.get("points")
-        return np.zeros((0, 3)) if points is None else points
+        # The vertices: a mesh's points are placed by its matrix (see
+        # _MatrixPlaced), and its colors stay on the vertices wherever it is.
+        vertices: Point3D_Array | None = self.__dict__.get("vertices")
+        return np.zeros((0, 3)) if vertices is None else vertices
 
     @property
     def fill(self) -> Paint:

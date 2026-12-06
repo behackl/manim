@@ -34,7 +34,7 @@ def _camera(theta=-45):
 
 
 def _draw(renderer, builder, camera, mobjects, lights=()):
-    frame = builder.build(camera, mobjects, lights, ambient_light=0.2)
+    frame = builder.build(camera, [*lights, *mobjects], ambient_light=0.2)
     return renderer.render(*frame).pixels().astype(int)
 
 

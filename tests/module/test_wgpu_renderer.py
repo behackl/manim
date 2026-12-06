@@ -47,8 +47,11 @@ W, H = 320, 180
 
 
 def _frame(mobjects, camera=None, lights=()):
+    # The lights of a frame are its mobjects' lights.
     return FrameBuilder(W, H).build(
-        Camera() if camera is None else camera, mobjects, lights, ambient_light=0.25
+        Camera() if camera is None else camera,
+        [*lights, *mobjects],
+        ambient_light=0.25,
     )
 
 
@@ -198,11 +201,11 @@ def test_what_the_native_renderer_cannot_draw_raises(mobject):
 
 
 def test_a_flat_camera_is_orthographic_and_a_three_d_one_perspective():
-    flat = native_camera(Camera()._state())
+    flat = native_camera(Camera().state())
     assert flat.field_of_view is None
     assert flat.frame_height == pytest.approx(Camera().frame_height)
     three_d = ThreeDCamera()
-    perspective = native_camera(three_d._state())
+    perspective = native_camera(three_d.state())
     assert perspective.field_of_view is not None
     assert perspective.focus_distance == pytest.approx(three_d.get_focal_distance())
 
@@ -780,7 +783,11 @@ def test_unknown_paints_and_materials_raise_on_wgpu():
     from manim.renderer.protocol import CapabilityError
 
     class Opaque(Paint):
-        __slots__ = ()
+        __slots__ = ("_rgbas",)
+
+        @property
+        def rgbas(self):
+            return self._rgbas
 
         def __init__(self):
             object.__setattr__(self, "_rgbas", np.ones((1, 4)))

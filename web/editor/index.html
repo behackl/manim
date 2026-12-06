@@ -25,7 +25,9 @@
            border-radius: 6px; cursor: pointer; font-weight: 600; }
   button:disabled { opacity: .45; cursor: default; }
   button.ghost { background: #ffffff18; font-weight: 500; }
-  select { background: #ffffff18; color: var(--text); border: 0; padding: 5px 8px; border-radius: 6px; }
+  select { background: #ffffff18; color: var(--text); border: 0; padding: 5px 8px; border-radius: 6px;
+           color-scheme: dark; }
+  select option { background: var(--panel); color: var(--text); }
   .kbd { opacity: .6; font-size: 12px; }
   #stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; min-height: 0; }
   canvas { width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: 8px; background: #000;
@@ -137,7 +139,9 @@
 <script type="module">
 import { EditorView, basicSetup } from "https://esm.sh/codemirror@6.0.2";
 import { keymap } from "https://esm.sh/@codemirror/view@6";
-import { python } from "https://esm.sh/@codemirror/lang-python@6.2.1";
+import { indentUnit } from "https://esm.sh/@codemirror/language@6";
+import { completeFromList } from "https://esm.sh/@codemirror/autocomplete@6";
+import { python, pythonLanguage } from "https://esm.sh/@codemirror/lang-python@6.2.1";
 import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3";
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 import initPlayer, { Player } from "./pkg/manim.js";
@@ -317,10 +321,16 @@ class Follow(Scene):
 
 // -- editor --------------------------------------------------------------------
 let runScene = () => {};
+// manim's names (``from manim import *``), filled in once Pyodide has loaded
+// manim; until then, only Python's own completions.
+let manimCompletions = () => null;
 const view = new EditorView({
   doc: EXAMPLES["Shapes and transforms"],
   extensions: [
     basicSetup, python(), oneDark,
+    // Python is indented by four spaces (PEP 8, and the examples).
+    indentUnit.of("    "),
+    pythonLanguage.data.of({ autocomplete: (context) => manimCompletions(context) }),
     keymap.of([{ key: "Mod-Enter", run: () => { runScene(); return true; } }]),
   ],
   parent: $("editor"),
@@ -585,6 +595,18 @@ browser_shims.install_text(["/tmp/Inter.ttf", "/tmp/Inter-Italic.ttf"])
 import js
 browser_shims.install_math(js.manimTexToSvg)
 `);
+{
+  const names = pyodide.runPython(`
+import manim, inspect
+sorted(
+    (name, "class" if inspect.isclass(value) else "function" if callable(value) else "constant")
+    for name, value in vars(manim).items()
+    if not name.startswith("_") and not inspect.ismodule(value)
+)`).toJs();
+  manimCompletions = completeFromList(
+    names.map(([label, type]) => ({ label, type, boost: type === "class" ? 1 : 0 })),
+  );
+}
 const ready = ((performance.now() - t0) / 1000).toFixed(1);
 let current = { scene: "", summary: "" };
 

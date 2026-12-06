@@ -38,7 +38,6 @@ import manim._native as native
 from manim.renderer._lighting import is_lit, linear_to_srgb
 from manim.renderer._mesh import NormalAccumulator
 from manim.renderer._paint import lit_color
-from manim.renderer._view import eye
 from manim.renderer.protocol import CapabilityError
 from manim.renderer.snapshot import (
     FacingCamera,
@@ -301,7 +300,7 @@ class Converter:
         by uid, the uid of the view whose picture it shows and the shape's width
         and height.
         """
-        self._lighting = (eye(config.camera), config.lights, config.ambient)
+        self._lighting = (config.camera, config.lights, config.ambient)
         self._point_config = config
         self._previous, self._current = self._current, {}
         if len(self._styles) > 2 * len(nodes) + 64:
@@ -472,14 +471,14 @@ def _key(node: RNode) -> Any:
 
 def _lit(
     node: RNode,
-    eye_point: np.ndarray,
+    camera: CameraState,
     lights: Sequence[LightState],
     ambient: Sequence[float],
 ) -> np.ndarray | None:
     """The lit stop colors of a path's fill, as the other renderers draw them."""
     if not isinstance(node.payload, RPath):
         return None
-    return lit_color(node, eye_point, lights, ambient, "wgpu")
+    return lit_color(node, camera, lights, ambient, "wgpu")
 
 
 def _light(index: int, light: LightState) -> native.RPointLight:

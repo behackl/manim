@@ -48,6 +48,21 @@ impl Player {
         })
     }
 
+    /// Starts a new packet chunk without creating another WebGPU device or
+    /// dropping the renderer, pipeline, or canvas.
+    pub fn reset_stream(&mut self) {
+        self.driver.decoder = Default::default();
+    }
+
+    /// Applies a packet's definitions and releases without drawing its frame.
+    pub fn advance(&mut self, packet: &[u8]) -> Result<(), JsError> {
+        self.driver
+            .decoder
+            .read(packet)
+            .map(|_| ())
+            .map_err(|error| JsError::new(&error.to_string()))
+    }
+
     /// Draws the frame of `packet` into the canvas. Returns how many values
     /// and nodes the player keeps after it.
     pub fn render(&mut self, packet: &[u8]) -> Result<usize, JsError> {

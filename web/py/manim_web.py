@@ -2,8 +2,8 @@
 
 ``run(code, scene_name, sink)`` executes ``code``, renders the scene with a
 renderer that writes each frame as a render packet (``manim.renderer.wgpu.wire``)
-and passes it to ``sink(packet_bytes, frame_time)``: JavaScript keeps them and
-plays them on the canvas.
+and passes it to ``sink(packet_bytes)``. The result includes a scene timeline and
+a mapping from logical scene frames to packets.
 
 The scene renders with ``dry_run`` output (no video file, no av), and a listener
 asks for every frame of every play, so the renderer is called once per frame.
@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 
 from manim import config, tempconfig
-from manim._run.loop import _RunListener
+from manim._run.loop import _Frame, _Play, _RunListener
 from manim.renderer.protocol import (
     PreviewRequest,
     RendererCapabilities,
@@ -46,11 +46,17 @@ class _NoPixels:
 class PacketRenderer:
     """A renderer whose frames go to ``sink`` as render packets."""
 
-    def __init__(self, sink: Callable[[bytes], None], options: NativeOptions) -> None:
+    def __init__(
+        self,
+        sink: Callable[[bytes], None],
+        options: NativeOptions,
+        checkpoint_every: int = 0,
+    ) -> None:
         self.sink = sink
         self.options = options
         self._converter = Converter(wire)
         self._writer = wire.PacketWriter()
+        self.checkpoint_every = checkpoint_every
         self._state = RendererState.OPEN
         self.frames = 0
         self.bytes = 0
@@ -60,6 +66,10 @@ class PacketRenderer:
         return self._state
 
     def render(self, nodes: Any, render_config: Any, /) -> _NoPixels:
+        if self.checkpoint_every and self.frames and self.frames % self.checkpoint_every == 0:
+            # The next packet bootstraps a fresh decoder, including objects that
+            # were unchanged across this boundary.
+            self._writer = wire.PacketWriter()
         root, shapes = self._converter.root(nodes, render_config)
         packet = self._writer.packet(
             root,
@@ -81,6 +91,7 @@ class Packets:
 
     sink: Callable[[bytes], None]
     options: NativeOptions = NativeOptions(msaa_samples=4)
+    checkpoint_every: int = 60
 
     @property
     def name(self) -> str:
@@ -95,14 +106,29 @@ class Packets:
         return {}
 
     def create(self, preview: PreviewRequest | None = None) -> PacketRenderer:
-        return PacketRenderer(self.sink, self.options)
+        return PacketRenderer(self.sink, self.options, self.checkpoint_every)
 
 
-class _EveryFrame(_RunListener):
-    """Asks for every frame of every play, so the renderer draws each one."""
+class _CaptureFrames(_RunListener):
+    """Match logical output frames to packets without expanding frozen waits."""
 
-    def frame(self, frame: Any) -> None:
-        frame.drawn()
+    def __init__(self, renderer: PacketRenderer) -> None:
+        self.renderer = renderer
+        self.spans: list[tuple[int, int, int]] = []
+        self._play_start = 0
+
+    def play_started(self, play: _Play) -> None:
+        self._play_start = len(self.spans)
+
+    def frame(self, frame: _Frame) -> None:
+        if frame.play.in_output and frame.repeat:
+            frame.drawn()
+            self.spans.append((frame.index, frame.repeat, self.renderer.frames - 1))
+
+    def play_failed(self, play: _Play) -> None:
+        # A scene may catch the exception and continue. Packets already sent
+        # stay in the decoder stream, but are no longer seek targets.
+        del self.spans[self._play_start:]
 
 
 def run(
@@ -112,6 +138,7 @@ def run(
     width: int = 960,
     height: int = 540,
     frame_rate: int = 30,
+    checkpoint_every: int = 60,
 ) -> dict[str, Any]:
     """Render the scene ``scene_name`` (the last one if None) of ``code``;
     every frame's packet goes to ``sink``. Returns a summary, or the error.
@@ -132,7 +159,7 @@ def run(
         if not scenes:
             return {"error": "No Scene subclass found in the code."}
         chosen = scenes[-1] if scene_name is None else namespace[scene_name]
-        factory = Packets(sink)
+        factory = Packets(sink, checkpoint_every=checkpoint_every)
         with tempconfig(
             {
                 "pixel_width": width,
@@ -146,13 +173,19 @@ def run(
             }
         ):
             scene = chosen(renderer=factory)
-            scene._get_manager()._add_listener(_EveryFrame())
-            scene.render()
+            manager = scene._get_manager()
             renderer = scene.renderer
+            frames = _CaptureFrames(renderer)
+            manager._add_listener(frames)
+            manager.capture_timeline = True
+            scene.render()
         global _last_scene
         _last_scene = (scene, sink, width, height)
         return {
             "scene": chosen.__name__,
+            "timeline": manager.timeline.to_dict(),
+            "spans": frames.spans,
+            "checkpoint_every": factory.checkpoint_every,
             "frames": renderer.frames,
             "bytes": renderer.bytes,
             "seconds": time.perf_counter() - started,

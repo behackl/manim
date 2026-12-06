@@ -187,6 +187,31 @@ belongs.
     in `tex_mobject` would let LaTeX, MathJax or Typst plug in cleanly.
     Custom `TexTemplate` preambles have no MathJax equivalent.
 
+## Timeline prototype
+
+The playground displays the existing `manim.timeline` capture from the packet
+render. Drag in the ruler or on the play/wait blocks; the range input also works
+with the keyboard. Section markers are gold. The timeline is for recorded
+playback, not interactive mode.
+
+A small index maps each logical frame span to one packet, so frozen waits keep
+their full duration without duplicating render data. Skipped plays are shown in
+gray; playback holds the preceding image, or shows the first image if the skip
+precedes any output. Every 60 emitted packets a new writer makes an independent
+chunk. The WASM player resets just its decoder, applies intervening packets
+without drawing, and presents the requested frame. It keeps its device and
+canvas alive between seeks. The page also accepts the old WASM player: in that
+case it writes one continuous stream and uses prefix replay for rewinds.
+
+Run `web/build.sh` to build the full version, or update the HTML, add
+`timeline.mjs`, and update `manim_web.py` in an existing `manim-src.zip` to try
+the older-player fallback. Text assets are unchanged. Tests:
+
+```sh
+node --test web/tests/timeline.test.mjs
+PYTHONPATH=web/py python -m pytest web/tests
+```
+
 ## Not done (candidates, none needed for a decision)
 
 - Streaming frames while Python renders; input during `self.play(...)` (JSPI or a

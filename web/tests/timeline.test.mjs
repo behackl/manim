@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {packetAt, seekPlan} from "../editor/timeline.mjs";
+import {packetAt, seekPlan} from "../editor/timeline.js";
 
 test("a frozen wait covers many frames without advancing the packet", () => {
   const spans = [[0, 1, 0], [1, 60, 1], [61, 1, 2]];

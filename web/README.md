@@ -204,7 +204,7 @@ canvas alive between seeks. The page also accepts the old WASM player: in that
 case it writes one continuous stream and uses prefix replay for rewinds.
 
 Run `web/build.sh` to build the full version, or update the HTML, add
-`timeline.mjs`, and update `manim_web.py` in an existing `manim-src.zip` to try
+`timeline.js`, and update `manim_web.py` in an existing `manim-src.zip` to try
 the older-player fallback. Text assets are unchanged. Tests:
 
 ```sh

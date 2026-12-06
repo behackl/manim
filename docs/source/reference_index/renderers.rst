@@ -14,3 +14,6 @@ Renderers
    ~renderer.extract
    ~renderer.cairo.renderer
    ~renderer.opengl.renderer
+   ~renderer.wgpu
+   ~renderer.wgpu.convert
+   ~renderer.wgpu.renderer

@@ -141,7 +141,7 @@ import { python } from "https://esm.sh/@codemirror/lang-python@6.2.1";
 import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3";
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 import initPlayer, { Player } from "./pkg/manim.js";
-import { packetAt, seekPlan, paintTimeline } from "./timeline.mjs";
+import { packetAt, seekPlan, paintTimeline } from "./timeline.js";
 
 const $ = (id) => document.getElementById(id);
 const status = (text) => { $("status").textContent = text; };

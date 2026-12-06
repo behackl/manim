@@ -7,6 +7,7 @@
 in vec4 v_color;
 in vec2 v_uv;
 in float v_pixels;
+in float v_frame_z;
 
 uniform float shape;             // 0 disc, 1 square, 2 sphere, 3 gaussian
 uniform float opacity;
@@ -16,6 +17,8 @@ uniform float glow;              // halo reach, fraction of the diameter
 uniform float additive;          // 1: premultiplied output for additive blending
 
 out vec4 frag_color;
+
+#include ../include/frame_depth.glsl
 
 void main(){
     float r = length(v_uv);                  // 1 at the point's edge
@@ -53,5 +56,8 @@ void main(){
     }
     alpha *= opacity;
     if (alpha <= 0.002) discard;
+    // The depth of the point's centre, as meshes write theirs: spheres hide
+    // what is behind them, meshes included.
+    gl_FragDepth = frame_depth(v_frame_z);
     frag_color = additive > 0.5 ? vec4(color.rgb * alpha, alpha) : vec4(color.rgb, alpha);
 }

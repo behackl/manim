@@ -27,6 +27,7 @@ uniform float snap;              // 1: whole pixels, snapped to the pixel grid (
 out vec4 v_color;
 out vec2 v_uv;                   // -1..1 across the point's diameter (more with pad)
 out float v_pixels;              // the drawn diameter in pixels
+out float v_frame_z;             // the point's z in the camera's frame, for its depth
 
 #include ../include/position_point_into_frame.glsl
 #include ../include/get_gl_Position.glsl
@@ -56,4 +57,5 @@ void main(){
     v_color = color;
     v_uv = corner * reach / (0.5 * pixels);
     v_pixels = pixels;
+    v_frame_z = framed.z;
 }

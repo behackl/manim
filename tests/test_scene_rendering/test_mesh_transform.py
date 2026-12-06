@@ -48,7 +48,7 @@ def _renderer(name):
 def _draw(name, mobjects, camera=None, lights=()):
     with closing(_renderer(name)) as renderer:
         frame = FrameBuilder(W, H).build(
-            camera or _camera(), mobjects, lights, ambient_light=0.2
+            camera or _camera(), [*lights, *mobjects], ambient_light=0.2
         )
         return renderer.render(*frame).pixels().astype(int)
 
@@ -118,10 +118,10 @@ def test_meshes_moved_after_being_drawn_are_drawn_where_they_are(renderer):
     lights = [PointLight([0, -6, 6])]
     with closing(_renderer(renderer)) as warm:
         builder = FrameBuilder(W, H)
-        warm.render(*builder.build(camera, [sphere], lights, ambient_light=0.2))
+        warm.render(*builder.build(camera, [*lights, sphere], ambient_light=0.2))
         sphere.shift(LEFT).rotate(0.5, UP)
         moved = warm.render(
-            *builder.build(camera, [sphere], lights, ambient_light=0.2)
+            *builder.build(camera, [*lights, sphere], ambient_light=0.2)
         ).pixels()
     _assert_drawn_alike(
         moved.astype(int), _draw(renderer, [_world_twin(sphere)], camera, lights)
@@ -142,7 +142,7 @@ def test_cairo_does_not_light_faces_without_area_when_placed():
     )
     triangles = np.array([[0, 1, 2], [3, 4, 5]])
     lights = [LightState(np.array([0.0, -6, 6]), (1.0, 1.0, 1.0), 50.0)]
-    camera = _camera()._state()
+    camera = _camera().state()
 
     def line_color(mesh):
         faces = mesh_faces(snapshot(mesh), camera, (W, H), lights, (0.2, 0.2, 0.2))

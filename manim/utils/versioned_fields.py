@@ -30,7 +30,7 @@ from __future__ import annotations
 import enum
 import functools
 import itertools as it
-from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, overload
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, TypeVar, overload
 
 import numpy as np
 from typing_extensions import TypeIs
@@ -139,6 +139,10 @@ class Field(Generic[T]):
     the class body): assignments would bypass the field. :func:`check_overridden_fields` raises
     for that; :class:`~.Mobject` calls it for every subclass.
     """
+
+    #: Whether reading computes the value from other fields, so that it is never
+    #: stored in the instance ``__dict__`` and need not be assigned in ``__init__``.
+    computed: ClassVar[bool] = False
 
     def __set_name__(self, owner: type, name: str) -> None:
         self.name = name
@@ -293,9 +297,17 @@ def check_assigned_fields(obj: object) -> None:
 
 @functools.cache
 def _field_names(cls: type) -> tuple[str, ...]:
-    """The names of the fields of ``cls`` and its bases, sorted."""
+    """The names of the stored fields of ``cls`` and its bases, sorted. A name
+    counts as the class attribute ``cls`` finds for it first.
+    """
+    found: dict[str, object] = {}
+    for k in cls.__mro__:
+        for name, value in vars(k).items():
+            found.setdefault(name, value)
     return tuple(
         sorted(
-            {n for k in cls.__mro__ for n, v in vars(k).items() if isinstance(v, Field)}
+            name
+            for name, value in found.items()
+            if isinstance(value, Field) and not value.computed
         )
     )

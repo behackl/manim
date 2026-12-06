@@ -15,10 +15,10 @@ from manim import (
     RIGHT,
     UP,
     Cone,
+    Group,
     PointLight,
     Sphere,
     ThreeDCamera,
-    VGroup,
     tempconfig,
 )
 from manim.renderer.frame import FrameBuilder
@@ -177,7 +177,7 @@ def test_a_renderer_written_against_the_contract_places_meshes():
 
 
 def test_meshes_in_groups_are_drawn_as_their_world_points():
-    group = VGroup(Sphere(radius=0.5, resolution=(8, 6)), Cone(resolution=(6, 6)))
+    group = Group(Sphere(radius=0.5, resolution=(8, 6)), Cone(resolution=(6, 6)))
     group.arrange(RIGHT).rotate(0.6, UP).scale(0.8)
     for renderer in ("cairo", "opengl"):
         _assert_drawn_alike(

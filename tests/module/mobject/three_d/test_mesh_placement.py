@@ -17,13 +17,13 @@ from manim import (
     RIGHT,
     UP,
     Cube,
+    Group,
     Mobject,
     Rotate,
     Sphere,
     Square,
     Surface,
     Transform,
-    VGroup,
 )
 from manim.mobject.three_d.mesh import MeshMobject
 from manim.renderer.extract import snapshot
@@ -225,7 +225,7 @@ def test_become_takes_vertices_and_placement():
 
 def test_families_with_meshes_move_as_a_whole():
     def family():
-        return VGroup(Square(), _sphere().shift(RIGHT), Cube().shift(LEFT))
+        return Group(Square(), _sphere().shift(RIGHT), Cube().shift(LEFT))
 
     group = family()
     group.rotate(0.8, UP, about_point=OUT).scale(0.5)
@@ -255,3 +255,10 @@ def test_families_with_meshes_move_as_a_whole():
             mob.points, scale_center + 0.5 * (points - scale_center), atol=1e-9
         )
     assert center is not None
+
+
+def test_meshes_and_point_clouds_store_no_placed_points():
+    from manim import PMobject
+
+    for placed in (Sphere(), PMobject().add_points(np.zeros((3, 3)))):
+        assert "points" not in vars(placed)

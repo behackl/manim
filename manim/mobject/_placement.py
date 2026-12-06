@@ -40,6 +40,8 @@ class _PlacedPoints(Field[Any]):
     ``points`` changes with that of either.
     """
 
+    computed = True
+
     def __init__(self, local: str) -> None:
         self.local = local
 

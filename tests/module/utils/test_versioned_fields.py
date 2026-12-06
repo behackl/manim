@@ -434,3 +434,27 @@ def test_defaults_and_copies_keep_working_with_the_check():
         pickle.loads(pickle.dumps(square)),
     ):
         assert duplicate.stroke_width == square.stroke_width
+
+
+def test_computed_fields_need_not_be_assigned_even_over_a_stored_one():
+    from manim.utils.versioned_fields import check_assigned_fields
+
+    class Doubled(Field[float]):
+        computed = True
+
+        def __get__(self, obj, owner=None):
+            return self if obj is None else 2 * obj.width
+
+    class Base:
+        width: Field[float] = Field()
+        doubled: Field[float] = Field()
+
+    class Holder(Base):
+        doubled = Doubled()
+
+    holder = Holder()
+    holder.width = 1.0
+    check_assigned_fields(holder)
+    assert holder.doubled == 2.0
+    with pytest.raises(TypeError, match=r"unassigned: doubled"):
+        check_assigned_fields(Base())

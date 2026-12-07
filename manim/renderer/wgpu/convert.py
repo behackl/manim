@@ -52,6 +52,7 @@ from manim.renderer.snapshot import (
     RSolidColor,
     placed_points,
 )
+from manim.renderer.wgpu.effects import Effect
 from manim.utils.transform import Transform
 
 if TYPE_CHECKING:
@@ -119,6 +120,16 @@ class NativeOptions:
     shadow_samples: int = 16
     shadow_method: ShadowMethod = ShadowMethod.PCSS
     layer_depth_step: float = 2e-7
+    #: The image effects, in chain order (:mod:`manim.renderer.wgpu.effects`):
+    #: bloom and shader effects.
+    effects: tuple[Effect, ...] = ()
+
+    def __post_init__(self) -> None:
+        effects = tuple(self.effects)
+        for effect in effects:
+            if not isinstance(effect, Effect):
+                raise TypeError(f"not an effect: {effect!r}")
+        object.__setattr__(self, "effects", effects)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -166,6 +177,11 @@ class _NativeConfig:
     jitter: tuple[float, float] = (0.0, 0.0)
     shadow_share: int = 1
     shadow_index: int = 0
+
+    @property
+    def effect_chain(self) -> list[tuple]:
+        """The options' effects as the native renderer reads them."""
+        return [effect.native() for effect in self.options.effects]
 
     def __getattr__(self, name: str) -> Any:
         # The renderer's options are read like the frame's fields.

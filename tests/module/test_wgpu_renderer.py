@@ -217,6 +217,71 @@ def test_options_are_part_of_the_cache_identity():
     assert Wgpu(NativeOptions(msaa_samples=1)).cache_identity != Wgpu().cache_identity
 
 
+def test_effects_are_part_of_the_cache_identity():
+    from manim.renderer.backends import Wgpu
+    from manim.renderer.wgpu.effects import Bloom
+
+    bloom = Wgpu(NativeOptions(effects=(Bloom(),)))
+    assert bloom.cache_identity != Wgpu().cache_identity
+    assert (
+        bloom.cache_identity
+        != Wgpu(NativeOptions(effects=(Bloom(intensity=1.0),))).cache_identity
+    )
+
+
+def test_effects_must_be_effects():
+    from manim.renderer.wgpu.effects import Bloom, ShaderEffect
+
+    assert NativeOptions(effects=[Bloom()]).effects == (Bloom(),)
+    with pytest.raises(TypeError):
+        NativeOptions(effects=(("bloom", 1.0, 0.5, 0.1, 1.0, 6),))
+    with pytest.raises(ValueError):
+        Bloom(levels=0)
+    with pytest.raises(ValueError):
+        ShaderEffect("", stage="nowhere")
+
+
+def _glowing_sphere(options):
+    from contextlib import closing
+
+    from manim import ORANGE, PbrMaterial
+
+    sphere = Sphere(radius=1).set_color(ORANGE)
+    sphere.set_material(PbrMaterial(emissive=(3.0, 1.2, 0.3)))
+    with closing(WgpuRenderer(options)) as renderer:
+        return renderer.render(*_frame([sphere], ThreeDCamera())).pixels().astype(int)
+
+
+def test_bloom_spreads_bright_lit_surfaces_into_a_glow():
+    from manim.renderer.wgpu.effects import Bloom
+
+    plain = _glowing_sphere(NativeOptions())
+    bloom = _glowing_sphere(
+        NativeOptions(effects=(Bloom(threshold=0.5, intensity=1.0),))
+    )
+    # 22.5 pixels a unit: the sphere is about 45 pixels wide; 40 pixels to the
+    # side of its centre is background, dark without bloom and lit by the halo.
+    beside = (H // 2, W // 2 + 40)
+    assert plain[beside][:3].max() < 5
+    assert bloom[beside][:3].max() > 30
+
+
+def test_a_frame_effect_runs_on_the_frame():
+    from manim.renderer.wgpu.effects import ShaderEffect
+
+    red = ShaderEffect(
+        """
+        fn effect(uv: vec2<f32>, pixel: vec2<i32>) -> vec4<f32> {
+            return vec4<f32>(value(0u), 0.0, 0.0, 1.0);
+        }
+        """,
+        values=(1.0,),
+    )
+    pixels = _glowing_sphere(NativeOptions(effects=(red,)))
+    assert (pixels[..., 0] > 250).all()
+    assert (pixels[..., 1:3] < 5).all()
+
+
 def test_scenes_render_with_the_wgpu_renderer():
     with tempconfig(
         {"renderer": "wgpu", "dry_run": True, "pixel_width": W, "pixel_height": H}

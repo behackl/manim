@@ -6,13 +6,15 @@
 //! The trees are resolved here (resolve/), so the renderer itself is only
 //! ever sent each scene's changes in world space. The compositor's
 //! pipeline is made for the config's pixel size, samples, shadow
-//! resolution, background and GPU, and made again when one of them
+//! resolution, image effects and GPU, and made again when one of them
 //! changes; the scenes are then sent whole again.
 
 use numpy::{IntoPyArray, PyArrayMethods};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 
+use crate::composite::effects::{Bloom, Effect, ShaderEffect};
 use crate::composite::frames::{
     PipelineOptions, RenderPipeline, Samples, SubFrame, View, ViewSource,
 };
@@ -56,6 +58,7 @@ struct PipelineKey {
     height: u32,
     samples: Samples,
     shadow_resolution: u32,
+    effects: Vec<Effect>,
     gpu: String,
     gpu_memory: String,
 }
@@ -162,9 +165,36 @@ fn pipeline_key(config: &Bound<'_, PyAny>) -> PyResult<PipelineKey> {
         height: config.getattr("pixel_height")?.extract()?,
         samples: samples(config.getattr("msaa_samples")?.extract()?)?,
         shadow_resolution: config.getattr("shadow_resolution")?.extract()?,
+        effects: config
+            .getattr("effect_chain")?
+            .try_iter()?
+            .map(|effect| effect_of(effect?.cast::<PyTuple>()?))
+            .collect::<PyResult<Vec<_>>>()?,
         gpu: config.getattr("gpu")?.extract()?,
         gpu_memory: config.getattr("gpu_memory")?.extract()?,
     })
+}
+
+/// An effect of `effect_chain` (manim/renderer/wgpu/effects.py):
+/// `("bloom", threshold, knee, intensity, radius, levels)` or
+/// `("shader", code, stage, values)`.
+fn effect_of(effect: &Bound<'_, PyTuple>) -> PyResult<Effect> {
+    let kind: String = effect.get_item(0)?.extract()?;
+    match kind.as_str() {
+        "bloom" => Ok(Effect::Bloom(Bloom {
+            threshold: effect.get_item(1)?.extract()?,
+            knee: effect.get_item(2)?.extract()?,
+            intensity: effect.get_item(3)?.extract()?,
+            radius: effect.get_item(4)?.extract()?,
+            levels: effect.get_item(5)?.extract()?,
+        })),
+        "shader" => Ok(Effect::Shader(ShaderEffect {
+            code: effect.get_item(1)?.extract()?,
+            frame_stage: effect.get_item(2)?.extract::<String>()? == "frame",
+            values: effect.get_item(3)?.extract()?,
+        })),
+        _ => Err(PyValueError::new_err(format!("unknown effect {kind:?}"))),
+    }
 }
 
 /// `RenderConfig.msaa_samples`: a sample count, or -1 for the most the
@@ -203,7 +233,7 @@ fn pipeline_options(key: &PipelineKey) -> PyResult<PipelineOptions> {
         height: key.height,
         samples: key.samples,
         shadow_resolution: key.shadow_resolution,
-        effects: Vec::new(),
+        effects: key.effects.clone(),
         in_flight: 1,
         pixel_format: PixelFormat::Rgba,
         page_bytes: None,

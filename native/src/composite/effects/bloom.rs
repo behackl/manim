@@ -18,7 +18,7 @@ use crate::gpu::device::{Gpu, HDR_FORMAT};
 use crate::gpu::fullscreen::{Blend, Fullscreen, TexturePool, UniformSlots};
 
 /// The settings of bloom.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Bloom {
     pub threshold: f32,
     pub knee: f32,

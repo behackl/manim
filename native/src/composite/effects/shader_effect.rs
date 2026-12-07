@@ -14,6 +14,7 @@ use crate::gpu::device::{Gpu, HDR_FORMAT};
 use crate::gpu::fullscreen::{TexturePool, UniformSlots};
 
 /// The settings of a shader effect.
+#[derive(Clone, PartialEq, Debug)]
 pub struct ShaderEffect {
     pub code: String,
     /// Whether it runs on the frame ("frame"), else on the lit layer ("lit").

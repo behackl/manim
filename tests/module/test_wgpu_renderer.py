@@ -241,14 +241,14 @@ def test_effects_must_be_effects():
         ShaderEffect("", stage="nowhere")
 
 
-def _glowing_sphere(options):
+def _glowing_sphere(options, transport="objects"):
     from contextlib import closing
 
     from manim import ORANGE, PbrMaterial
 
     sphere = Sphere(radius=1).set_color(ORANGE)
     sphere.set_material(PbrMaterial(emissive=(3.0, 1.2, 0.3)))
-    with closing(WgpuRenderer(options)) as renderer:
+    with closing(WgpuRenderer(options, transport)) as renderer:
         return renderer.render(*_frame([sphere], ThreeDCamera())).pixels().astype(int)
 
 
@@ -919,3 +919,62 @@ def test_a_lit_gradient_is_lit_stop_by_stop_as_on_the_other_renderers():
     drawn = wgpu[inside][..., :3]
     assert len({tuple(rgb) for rgb in drawn.reshape(-1, 3)}) > 10
     assert np.abs(drawn - cairo[inside][..., :3]).max() <= 8
+
+
+def test_packets_carry_the_effects():
+    from manim.renderer.wgpu.effects import Bloom, ShaderEffect
+
+    vignette = ShaderEffect(
+        """
+        fn effect(uv: vec2<f32>, pixel: vec2<i32>) -> vec4<f32> {
+            let color = textureLoad(source, pixel, 0);
+            let fade = 1.0 - value(0u) * dot(uv - 0.5, uv - 0.5);
+            return vec4<f32>(color.rgb * fade, color.a);
+        }
+        """,
+        values=(1.5,),
+    )
+    options = NativeOptions(effects=(Bloom(threshold=0.5, intensity=1.0), vignette))
+    objects = _glowing_sphere(options)
+    packets = _glowing_sphere(options, "packets")
+    assert not np.array_equal(objects, _glowing_sphere(NativeOptions(), "packets"))
+    assert np.abs(objects - packets).max() <= 1
+
+
+def test_a_packet_with_a_bad_effect_is_refused():
+    import struct
+
+    from manim.renderer.wgpu import wire
+    from manim.renderer.wgpu.convert import Converter, native_config
+
+    converter = Converter(wire)
+    nodes, config = _frame([Square()])
+    root, shapes = converter.root(nodes, config)
+    good = wire.PacketWriter().packet(
+        root, native_config(config, NativeOptions(), shapes)
+    )
+    # Without effects, a FRAME ends with an effects count of 0; here one
+    # effect of an unknown kind (7) follows it.
+    bad = _with_frame_tail(good, struct.pack("<IIII", 1, 0, 7, 0))
+    with pytest.raises(ValueError, match="unknown effect kind 7"):
+        native.WgpuRenderer().render_packet(bad)
+
+
+def _last_op(packet):
+    import struct
+
+    offset, last = 8, 8
+    while offset < len(packet):
+        last = offset
+        offset += 8 + struct.unpack_from("<HHI", packet, offset)[2]
+    return last
+
+
+def _with_frame_tail(packet, tail):
+    """``packet`` with its FRAME's effects (the last 8 bytes) replaced by ``tail``."""
+    import struct
+
+    start = _last_op(packet)
+    tag, _, length = struct.unpack_from("<HHI", packet, start)
+    body = packet[start + 8 : start + 8 + length][:-8] + tail
+    return packet[:start] + struct.pack("<HHI", tag, 0, len(body)) + body

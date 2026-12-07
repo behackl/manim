@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use glam::{DMat4, DQuat, DVec3};
 
+use crate::composite::effects::{Bloom, Effect, ShaderEffect};
 use crate::composite::frames::Samples;
 use crate::error::{Error, Result};
 use crate::gpu::device::Memory;
@@ -26,7 +27,7 @@ use crate::robjects::{
 /// The first bytes of every packet.
 pub const MAGIC: &[u8; 4] = b"MNMW";
 /// The layout of README.md; a packet of another version is refused.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 
 pub mod tag {
     pub const POINTS: u16 = 1;
@@ -61,6 +62,14 @@ const ONE_SIDED: u32 = 2;
 const MAX_FRAME_SIDE: u32 = 8192;
 /// The largest shadow map side.
 const MAX_SHADOW_RESOLUTION: u32 = 8192;
+/// The most numbers a shader effect takes (shader_effect.rs).
+const MAX_EFFECT_VALUES: usize = 16;
+
+/// Effect kinds at the end of a `FRAME`.
+mod effect {
+    pub const BLOOM: u32 = 0;
+    pub const SHADER: u32 = 1;
+}
 
 /// What an id stands for.
 #[derive(Clone)]
@@ -87,6 +96,8 @@ pub struct FrameSpec {
     /// A `TONE_MAP_*` value of color.wgsl.
     pub tone_map: u32,
     pub background: [f32; 4],
+    /// The image effects, in chain order.
+    pub effects: Vec<Effect>,
     pub view: ViewSettings,
 }
 
@@ -749,6 +760,11 @@ fn read_frame(body: &mut Reader<'_>, lookup: &Lookup<'_>) -> Result<Frame> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let effects = body.u32()? as usize;
+    body.u32()?;
+    let effects = (0..effects)
+        .map(|_| read_effect(body))
+        .collect::<Result<Vec<_>>>()?;
     // WebGPU's guaranteed texture size; the pipeline checks the GPU's own.
     if !(1..=MAX_FRAME_SIDE).contains(&width) || !(1..=MAX_FRAME_SIDE).contains(&height) {
         return Err(invalid(format!(
@@ -792,7 +808,59 @@ fn read_frame(body: &mut Reader<'_>, lookup: &Lookup<'_>) -> Result<Frame> {
             memory,
             tone_map,
             background,
+            effects,
             view,
         },
     })
+}
+
+/// One effect of a `FRAME`: a kind, then bloom's settings or a shader's
+/// stage, code and values.
+fn read_effect(body: &mut Reader<'_>) -> Result<Effect> {
+    match body.u32()? {
+        effect::BLOOM => {
+            let levels = body.u32()?;
+            let [threshold, knee, intensity, radius] =
+                [body.f32()?, body.f32()?, body.f32()?, body.f32()?];
+            if levels == 0
+                || ![threshold, knee, intensity, radius]
+                    .iter()
+                    .all(|v| v.is_finite())
+            {
+                return Err(invalid("bloom needs a level and finite settings"));
+            }
+            Ok(Effect::Bloom(Bloom {
+                threshold,
+                knee,
+                intensity,
+                radius,
+                levels,
+            }))
+        }
+        effect::SHADER => {
+            let frame_stage = match body.u32()? {
+                0 => false,
+                1 => true,
+                other => return Err(invalid(format!("unknown effect stage {other}"))),
+            };
+            let code_length = body.u32()? as usize;
+            let values = body.u32()? as usize;
+            body.u32()?;
+            body.u32()?;
+            if values > MAX_EFFECT_VALUES {
+                return Err(invalid(format!(
+                    "a shader effect takes at most {MAX_EFFECT_VALUES} values, got {values}"
+                )));
+            }
+            let code = std::str::from_utf8(body.array(code_length, 1)?)
+                .map_err(|_| invalid("a shader effect's code is not UTF-8"))?
+                .to_owned();
+            Ok(Effect::Shader(ShaderEffect {
+                code,
+                frame_stage,
+                values: body.f32s(values)?,
+            }))
+        }
+        other => Err(invalid(format!("unknown effect kind {other}"))),
+    }
 }

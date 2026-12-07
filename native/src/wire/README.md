@@ -49,7 +49,20 @@ rows (f64, f32, u32, u8), each padded to 8 bytes. Ids are u64; 0 is "none".
 | 7 | `CLOUD` | id, counts, f32 positions, colors, sizes |
 | 16 | `NODE` | id, uid, kind, alpha, transform, the kind's fields (child and value ids) |
 | 32 | `RELEASE` | count, ids |
-| 48 | `FRAME` | root id, overlay id, pipeline and view settings, cameras |
+| 48 | `FRAME` | root id, overlay id, pipeline and view settings, cameras, effects |
+
+A `FRAME`'s effects are a count (u32, u32 0) and the image effects in
+chain order, each a u32 kind:
+
+```text
+bloom   := u32 0  u32 levels  f32 threshold, knee, intensity, radius
+shader  := u32 1  u32 stage (0 lit, 1 frame)  u32 code length  u32 values
+           u32 0  u32 0  code (UTF-8, padded)  f32 values (padded)
+```
+
+They are pipeline settings: a frame with other effects than the last
+makes a new pipeline, which resolves the kept scenes again (nothing is
+sent again).
 
 A node's children and values are defined before the node (the writer
 walks the tree children first), so a reader makes every object in one

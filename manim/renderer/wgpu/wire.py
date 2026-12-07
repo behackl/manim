@@ -42,7 +42,7 @@ __all__ = [
 ]
 
 MAGIC = b"MNMW"
-VERSION = 1
+VERSION = 2
 
 # Op tags (README.md).
 _POINTS, _FILL, _STROKE, _MESH, _MATERIAL, _TEXTURE, _CLOUD = 1, 2, 3, 4, 5, 6, 7
@@ -56,6 +56,8 @@ _POINT_BLENDS = {"over": 0, "add": 1, "max": 2}
 _GPUS = {"high-performance": 0, "low-power": 1}
 _MEMORY = {"compact": 0, "fast": 1}
 _SHADOW_METHODS = {"pcss": 0, "pcf": 1}
+_EFFECT_BLOOM, _EFFECT_SHADER = 0, 1
+_EFFECT_STAGES = {"lit": 0, "frame": 1}
 
 _ids = it.count(1)
 #: uids of render objects made without one (the native side's new_uid
@@ -350,7 +352,9 @@ class _Node(_Sent):
         return []
 
     def op(self) -> tuple[int, list[bytes]]:
-        head = struct.pack("<QQIId", self.id, self.uid, self.kind, self.flags, self.alpha)
+        head = struct.pack(
+            "<QQIId", self.id, self.uid, self.kind, self.flags, self.alpha
+        )
         return _NODE, [head, _transform(self.transform), *self.fields()]
 
 
@@ -518,7 +522,9 @@ class RPointCloud(_Node):
         stop: int | None = None,
     ) -> None:
         super().__init__(transform, alpha, uid)
-        self.cloud = share.cloud if share is not None else _Cloud(positions, colors, sizes)
+        self.cloud = (
+            share.cloud if share is not None else _Cloud(positions, colors, sizes)
+        )
         outline = (0.0, 0.0, 0.0, 1.0) if outline_color is None else outline_color
         outline = np.resize(np.asarray(outline, dtype=float), 4)
         if outline_color is not None and np.size(outline_color) == 3:
@@ -656,7 +662,39 @@ def _frame(root: _Node, config: Any, overlay: tuple[_Node, Any] | None) -> bytes
     for view in config.camera_views:
         parts.append(struct.pack("<Qdd", view.uid, view.width, view.height))
         parts.append(_camera(view.camera))
+    effects = config.effect_chain
+    parts.append(struct.pack("<II", len(effects), 0))
+    parts.extend(_effect(effect) for effect in effects)
     return b"".join(parts)
+
+
+def _effect(effect: tuple) -> bytes:
+    """An effect of ``_NativeConfig.effect_chain`` at the end of ``FRAME``."""
+    kind = effect[0]
+    if kind == "bloom":
+        _, threshold, knee, intensity, radius, levels = effect
+        return struct.pack(
+            "<II4f", _EFFECT_BLOOM, levels, threshold, knee, intensity, radius
+        )
+    if kind == "shader":
+        _, code, stage, values = effect
+        code = code.encode()
+        return b"".join(
+            [
+                struct.pack(
+                    "<IIIIII",
+                    _EFFECT_SHADER,
+                    _EFFECT_STAGES[stage],
+                    len(code),
+                    len(values),
+                    0,
+                    0,
+                ),
+                *_padded(np.frombuffer(code, dtype=np.uint8)),
+                *_padded(_f32(values)),
+            ]
+        )
+    raise ValueError(f"unknown effect {kind!r}")
 
 
 class PacketWriter:
@@ -710,4 +748,3 @@ class PacketWriter:
         emit(_FRAME, [_frame(root, config, overlay)], "frame")
         self.last_stats = {name: (n, size) for name, (n, size) in stats.items()}
         return b"".join(chunks)
-

@@ -2,6 +2,7 @@
 //! pipeline behind one call, `render(packet) -> pixels`. It knows no
 //! Python, so the Python module and a WebAssembly module drive it alike.
 
+use crate::composite::effects::Effect;
 use crate::composite::frames::{
     PipelineOptions, RenderPipeline, Samples, SubFrame, View, ViewSource,
 };
@@ -20,6 +21,7 @@ struct PipelineKey {
     height: u32,
     samples: Samples,
     shadow_resolution: u32,
+    effects: Vec<Effect>,
     gpu: wgpu::PowerPreference,
     memory: Memory,
 }
@@ -31,6 +33,7 @@ impl PipelineKey {
             height: spec.height,
             samples: spec.samples,
             shadow_resolution: spec.shadow_resolution,
+            effects: spec.effects.clone(),
             gpu: spec.gpu,
             memory: spec.memory,
         }
@@ -42,7 +45,7 @@ impl PipelineKey {
             height: self.height,
             samples: self.samples,
             shadow_resolution: self.shadow_resolution,
-            effects: Vec::new(),
+            effects: self.effects.clone(),
             in_flight: 1,
             pixel_format: PixelFormat::Rgba,
             page_bytes: None,

@@ -321,16 +321,46 @@ class Follow(Scene):
 
 // -- editor --------------------------------------------------------------------
 let runScene = () => {};
-// manim's names (``from manim import *``), filled in once Pyodide has loaded
-// manim; until then, only Python's own completions.
+// Completion: Jedi (web/py/completion.py) once it is warm; manim's names as a
+// word list before that; until Pyodide has loaded manim, only Python's own.
 let manimCompletions = () => null;
+let jediComplete = null;
+const KINDS = { function: "function", class: "class", module: "namespace",
+                instance: "variable", statement: "variable", param: "variable",
+                keyword: "keyword", property: "property", path: "text" };
+async function completions(context) {
+  if (!jediComplete) return manimCompletions(context);
+  // Only after a dot, or on a word of two letters or more (or when asked).
+  const word = context.matchBefore(/\w*/);
+  const afterDot = context.matchBefore(/\.\w*/);
+  if (!context.explicit && !afterDot && (!word || word.to - word.from < 2)) return null;
+  const pos = context.pos, line = context.state.doc.lineAt(pos);
+  const code = context.state.doc.toString();
+  // Python's completion blocks this thread: let a few keystrokes pass first.
+  await new Promise((r) => setTimeout(r, 60));
+  if (context.aborted) return null;
+  let found;
+  try {
+    found = jediComplete(code, line.number, pos - line.from).toJs({ dict_converter: Object.fromEntries });
+  } catch (error) {
+    console.warn("completion failed", error);
+    return manimCompletions(context);
+  }
+  if (context.aborted) return null;
+  return {
+    from: word ? word.from : pos,
+    options: found.map((c, i) => ({ label: c.label, type: KINDS[c.type] ?? "variable",
+                                    detail: c.detail || undefined, boost: -i / found.length })),
+    validFor: /^\w*$/,
+  };
+}
 const view = new EditorView({
   doc: EXAMPLES["Shapes and transforms"],
   extensions: [
     basicSetup, python(), oneDark,
     // Python is indented by four spaces (PEP 8, and the examples).
     indentUnit.of("    "),
-    pythonLanguage.data.of({ autocomplete: (context) => manimCompletions(context) }),
+    pythonLanguage.data.of({ autocomplete: completions }),
     keymap.of([{ key: "Mod-Enter", run: () => { runScene(); return true; } }]),
   ],
   parent: $("editor"),
@@ -562,7 +592,7 @@ status("loading Python (Pyodide)…");
 const t0 = performance.now();
 const pyodide = await loadPyodide();
 await pyodide.loadPackage(["micropip", "numpy", "scipy", "pillow", "networkx", "pygments",
-  "rich", "decorator", "beautifulsoup4", "tqdm", "typing-extensions"]);
+  "rich", "decorator", "beautifulsoup4", "tqdm", "typing-extensions", "jedi"]);
 status("installing manim's pure-Python dependencies…");
 await pyodide.runPythonAsync(`
 import micropip
@@ -607,6 +637,18 @@ sorted(
     names.map(([label, type]) => ({ label, type, boost: type === "class" ? 1 : 0 })),
   );
 }
+pyodide.runPython("import completion");
+// Index manim in the background (about a second), then switch to Jedi.
+setTimeout(() => {
+  try {
+    const module = pyodide.globals.get("completion");
+    module.warm_up();
+    jediComplete = module.complete;
+    if (location.hostname === "localhost") window.__completion = module;
+  } catch (error) {
+    console.warn("Jedi is not available; completing from manim's names", error);
+  }
+}, 500);
 const ready = ((performance.now() - t0) / 1000).toFixed(1);
 let current = { scene: "", summary: "" };
 

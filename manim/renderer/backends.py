@@ -149,11 +149,13 @@ class Wgpu:
         from manim.renderer.wgpu.convert import NativeOptions
 
         options = NativeOptions() if self.options is None else self.options
-        return {
+        settings = {
             field.name: getattr(value, "value", value)
             for field in fields(options)
             for value in [getattr(options, field.name)]
         }
+        # Do not reuse clips drawn with the old tone-mapping order.
+        return {"drawing_revision": 1, **settings}
 
     def create(self, preview: PreviewRequest | None = None) -> Renderer:
         if preview is not None:

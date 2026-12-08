@@ -44,7 +44,8 @@ struct CompositeParams {
     background: [f32; 4],
     tone_map: u32,
     weight: f32,
-    _pad: [f32; 2],
+    lit_effects: u32,
+    _pad: f32,
 }
 
 /// The texture to render the composited frame of `views` into, and how.
@@ -221,7 +222,11 @@ impl Compositor {
             },
             tone_map: self.tone_map,
             weight: target.weight,
-            _pad: [0.0; 2],
+            lit_effects: u32::from(self.effects.iter().any(|effect| match effect {
+                Effect::Bloom(_) => true,
+                Effect::Shader(shader) => !shader.frame_stage,
+            })),
+            _pad: 0.0,
         };
         let lit_view = lit.create_view(&Default::default());
         let vector_view = vector.create_view(&Default::default());
@@ -261,7 +266,8 @@ impl Compositor {
             background: [0.0; 4],
             tone_map: self.tone_map,
             weight,
-            _pad: [0.0; 2],
+            lit_effects: 0,
+            _pad: 0.0,
         };
         let stack_view = stack.create_view(&Default::default());
         let params = self

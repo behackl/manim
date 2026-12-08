@@ -241,7 +241,43 @@ def test_effects_must_be_effects():
         ShaderEffect("", stage="nowhere")
 
 
-def _glowing_sphere(options, transport="objects"):
+@pytest.mark.parametrize("transport", ["objects", "packets"])
+def test_tone_mapping_is_independent_of_mesh_opacity(transport):
+    from contextlib import closing
+
+    from manim import BLACK, PbrMaterial
+    from manim.mobject.three_d.mesh import MeshMobject
+    from manim.renderer.wgpu.convert import ToneMap
+
+    card = MeshMobject(
+        points=np.array(
+            [[-2.0, -2.0, 0.0], [2.0, -2.0, 0.0], [2.0, 2.0, 0.0], [-2.0, 2.0, 0.0]]
+        ),
+        triangles=np.array([[0, 1, 2], [0, 2, 3]]),
+        color=BLACK,
+        material=PbrMaterial(emissive=(1.0, 1.0, 1.0)),
+    )
+    builder = FrameBuilder(32, 32)
+    camera = Camera(background_opacity=0.0)
+    options = NativeOptions(
+        msaa_samples=1, shadows=False, exposure=4.0, tone_map=ToneMap.REINHARD
+    )
+
+    def center(renderer):
+        frame = builder.build(camera, [card], ambient_light=0.0)
+        return renderer.render(*frame).pixels()[16, 16].astype(int)
+
+    with closing(WgpuRenderer(options, transport)) as renderer:
+        opaque = center(renderer)
+        card.set_opacity(0.25)
+        quarter = center(renderer)
+
+    assert opaque[3] == 255 and abs(quarter[3] - 64) <= 1
+    np.testing.assert_allclose(opaque[:3], [231] * 3, atol=2)
+    np.testing.assert_allclose(quarter[:3], opaque[:3], atol=2)
+
+
+def _glowing_sphere(options, transport="objects", *, background_opacity=1.0):
     from contextlib import closing
 
     from manim import ORANGE, PbrMaterial
@@ -249,21 +285,27 @@ def _glowing_sphere(options, transport="objects"):
     sphere = Sphere(radius=1).set_color(ORANGE)
     sphere.set_material(PbrMaterial(emissive=(3.0, 1.2, 0.3)))
     with closing(WgpuRenderer(options, transport)) as renderer:
-        return renderer.render(*_frame([sphere], ThreeDCamera())).pixels().astype(int)
+        camera = ThreeDCamera(background_opacity=background_opacity)
+        return renderer.render(*_frame([sphere], camera)).pixels().astype(int)
 
 
-def test_bloom_spreads_bright_lit_surfaces_into_a_glow():
+@pytest.mark.parametrize("background_opacity", [1.0, 0.5])
+def test_bloom_spreads_bright_lit_surfaces_into_a_glow(background_opacity):
     from manim.renderer.wgpu.effects import Bloom
 
-    plain = _glowing_sphere(NativeOptions())
+    plain = _glowing_sphere(NativeOptions(), background_opacity=background_opacity)
     bloom = _glowing_sphere(
-        NativeOptions(effects=(Bloom(threshold=0.5, intensity=1.0),))
+        NativeOptions(effects=(Bloom(threshold=0.5, intensity=1.0),)),
+        background_opacity=background_opacity,
     )
     # 22.5 pixels a unit: the sphere is about 45 pixels wide; 40 pixels to the
     # side of its centre is background, dark without bloom and lit by the halo.
     beside = (H // 2, W // 2 + 40)
     assert plain[beside][:3].max() < 5
     assert bloom[beside][:3].max() > 30
+    expected_alpha = round(255 * background_opacity)
+    assert abs(plain[beside][3] - expected_alpha) <= 1
+    assert abs(bloom[beside][3] - expected_alpha) <= 1
 
 
 def test_a_frame_effect_runs_on_the_frame():

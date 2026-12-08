@@ -8,8 +8,7 @@
 //! are on their way; they come back in submission order.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::error::{Error, Result};
 use crate::gpu::device::{Gpu, COLOR_FORMAT};
@@ -42,13 +41,31 @@ impl PixelFormat {
     }
 }
 
+type MapResult = std::result::Result<(), wgpu::BufferAsyncError>;
+
+/// Wait for a terminal callback, not just a successful callback.
+fn wait_for_map(
+    index: u64,
+    mapped: &OnceLock<MapResult>,
+    mut poll: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    while mapped.get().is_none() {
+        poll()?;
+    }
+    mapped.get().unwrap().as_ref().map(|_| ()).map_err(|error| {
+        Error::Gpu(format!(
+            "could not map readback buffer for frame {index}: {error}"
+        ))
+    })
+}
+
 /// A frame whose copy into `staging` is on its way.
 struct InFlight {
     index: u64,
     staging: wgpu::Buffer,
     /// The submission that copies the frame into `staging`.
     submission: wgpu::SubmissionIndex,
-    mapped: Arc<AtomicBool>,
+    mapped: Arc<OnceLock<MapResult>>,
 }
 
 pub struct Output {
@@ -169,14 +186,12 @@ impl Output {
             offset += (self.row_bytes * plane.height()) as u64;
         }
         let submission = gpu.queue.submit([encoder.finish()]);
-        let mapped = Arc::new(AtomicBool::new(false));
+        let mapped = Arc::new(OnceLock::new());
         let signal = mapped.clone();
         staging
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
-                if result.is_ok() {
-                    signal.store(true, Ordering::Release);
-                }
+                let _ = signal.set(result);
             });
         self.pending.push_back(InFlight {
             index,
@@ -190,9 +205,11 @@ impl Output {
     /// Frames finished so far, `(index, pixels)` in submission order;
     /// with `wait`, waits for every frame on its way.
     pub fn finished(&mut self, gpu: &Gpu, wait: bool) -> Result<Vec<(u64, Vec<u8>)>> {
-        let _ = gpu.device.poll(wgpu::PollType::Poll);
+        gpu.device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|error| Error::Gpu(error.to_string()))?;
         while let Some(front) = self.pending.front() {
-            if !wait && !front.mapped.load(Ordering::Acquire) {
+            if !wait && front.mapped.get().is_none() {
                 break;
             }
             self.finish_oldest(gpu)?;
@@ -208,14 +225,23 @@ impl Output {
             .pop_front()
             .ok_or_else(|| Error::Invalid("no frame in flight".into()))?;
         // Wait for this frame's copy only; later frames keep running.
-        while !frame.mapped.load(Ordering::Acquire) {
+        let result = wait_for_map(frame.index, &frame.mapped, || {
             let wait = wgpu::PollType::Wait {
                 submission_index: Some(frame.submission.clone()),
                 timeout: None,
             };
             gpu.device
                 .poll(wait)
-                .map_err(|error| Error::Gpu(error.to_string()))?;
+                .map(|_| ())
+                .map_err(|error| Error::Gpu(error.to_string()))
+        });
+        if let Err(error) = result {
+            // A completed failed map left no mapped range to read or unmap.
+            // If polling itself failed, drop the potentially still busy buffer.
+            if matches!(frame.mapped.get(), Some(Err(_))) {
+                self.free.push(frame.staging);
+            }
+            return Err(error);
         }
         let (row_length, rows) = self.pixel_format.layout(self.size);
         let (row_length, rows) = (row_length as usize, rows as usize);
@@ -242,5 +268,31 @@ impl Output {
         self.free.push(frame.staging);
         self.ready.push_back((frame.index, image));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_readback_map_is_terminal() {
+        let mapped = OnceLock::new();
+        let mut polls = 0;
+        let error = wait_for_map(7, &mapped, || {
+            polls += 1;
+            mapped.set(Err(wgpu::BufferAsyncError)).unwrap();
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(polls, 1);
+        assert!(error.to_string().contains("readback buffer for frame 7"));
+        assert!(wait_for_map(7, &mapped, || panic!("already completed")).is_err());
+    }
+
+    #[test]
+    fn successful_readback_map_is_terminal() {
+        let mapped = OnceLock::from(Ok(()));
+        assert!(wait_for_map(7, &mapped, || panic!("already completed")).is_ok());
     }
 }

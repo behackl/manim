@@ -17,7 +17,7 @@ struct CompositeParams {
     background: vec4<f32>,      // sRGB values, straight alpha
     tone_map: u32,              // TONE_MAP_* operator
     weight: f32,                // this sub-frame's share of the frame
-    _pad0: f32,
+    lit_effects: u32,
     _pad1: f32,
 };
 
@@ -34,7 +34,16 @@ fn fs_composite(in: FullscreenVertex) -> @location(0) vec4<f32> {
     // 3D over background, linear light, premultiplied.
     let background = params.background;
     let under_alpha = lit.a + background.a * (1.0 - lit.a);
-    let under_linear = dithered(tone_map(lit.rgb, params.tone_map), lit.a, vec2<u32>(pixel))
+    var mapped = vec3<f32>(0.0);
+    if params.lit_effects != 0u {
+        // Lit effects may add RGB independently of coverage (bloom halos).
+        // Keep their existing composite behavior.
+        mapped = tone_map(lit.rgb, params.tone_map);
+    } else if lit.a > 0.0 {
+        // Nonlinear tone mapping operates on straight surface radiance.
+        mapped = tone_map(lit.rgb / lit.a, params.tone_map) * lit.a;
+    }
+    let under_linear = dithered(mapped, lit.a, vec2<u32>(pixel))
         + srgb_to_linear(background.rgb) * background.a * (1.0 - lit.a);
 
     // 2D over 3D, sRGB values, premultiplied.

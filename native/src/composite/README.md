@@ -36,3 +36,7 @@ output = sRGB or NV12, read back (output/)
   view's tone map (`View::tone_map`) can change every frame without a new
   pipeline; both are part of the frame key.
 - The renderer is never told about frames, sub-frames or effects.
+
+Without lit-stage effects, tone mapping works on straight surface radiance, then
+restores premultiplication. Lit effects may add RGB without adding coverage;
+their existing mapping is retained. Frame-stage effects do not change this choice.

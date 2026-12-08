@@ -4,114 +4,76 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>manim playground · Pyodide + WebGPU</title>
-<style>
-  :root { --bg: #120A24; --panel: #1b1233; --accent: #C739C3; --text: #e6e0f0; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 14px/1.45 system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; }
-  header { padding: 10px 18px; display: flex; align-items: center; gap: 14px;
-           background: linear-gradient(90deg, #FF9347, #FF726A, #F143A2, #C739C3, #6C43C2, #335DCE);
-           color: white; }
-  header h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: .2px; }
-  header .sub { opacity: .9; font-size: 13px; }
-  main { flex: 1; display: grid; grid-template-columns: minmax(380px, 1fr) minmax(480px, 1.25fr);
-         gap: 14px; padding: 14px; min-height: 0; }
-  .panel { background: var(--panel); border-radius: 10px; overflow: hidden;
-           display: flex; flex-direction: column; min-height: 0; }
-  #editor { flex: 1; overflow: auto; font-size: 13.5px; }
-  .cm-editor { height: 100%; }
-  .bar { display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: #00000030; }
-  button { background: var(--accent); color: white; border: 0; padding: 6px 14px;
-           border-radius: 6px; cursor: pointer; font-weight: 600; }
-  button:disabled { opacity: .45; cursor: default; }
-  button.ghost { background: #ffffff18; font-weight: 500; }
-  select { background: #ffffff18; color: var(--text); border: 0; padding: 5px 8px; border-radius: 6px;
-           color-scheme: dark; }
-  select option { background: var(--panel); color: var(--text); }
-  .kbd { opacity: .6; font-size: 12px; }
-  #stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; min-height: 0; }
-  canvas { width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: 8px; background: #000;
-           box-shadow: 0 6px 30px #0009; }
-  #timeline { padding: 4px 12px 0; min-width: 0; }
-  #timeline[aria-disabled="true"] { opacity: .48; }
-  #timeline-track { position: relative; padding-top: 20px; touch-action: pan-y; cursor: ew-resize; }
-  #timeline[aria-disabled="true"] #timeline-track { cursor: default; }
-  #ruler, #sections, #blocks { position: relative; }
-  #ruler { position: absolute; inset: 0 0 auto; height: 20px; }
-  .ruler-tick { position: absolute; top: 0; font-size: 11px; opacity: .82; white-space: nowrap; }
-  #sections { height: 6px; }
-  .section-mark { position: absolute; width: 7px; height: 7px; border-radius: 50%;
-                  background: #ffce75; z-index: 1; transform: translateX(-50%); }
-  #blocks { height: 25px; background: #100a21; border-radius: 4px; overflow: hidden; }
-  .segment { position: absolute; height: 100%; padding: 4px 4px; overflow: hidden;
-             text-overflow: ellipsis; white-space: nowrap; border: 1px solid #1b1233; border-radius: 4px;
-             font-size: 11px; background: #6240ac; color: white; }
-  .segment.wait { background: #334365; }
-  .segment.skipped { background: #3a3447; color: #c9c1d6; }
-  #playhead { position: absolute; inset: 0 auto 0 0; width: 2px; background: #ffbfea;
-              z-index: 2; pointer-events: none; }
-  #scrub { width: 100%; margin: 3px 0 0; accent-color: var(--accent); }
-  #play { min-width: 44px; }
-  #time { font-variant-numeric: tabular-nums; }
-  #status { font-variant-numeric: tabular-nums; font-size: 12.5px; opacity: .85; padding: 0 12px 6px; min-height: 22px; }
-  .toggle { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px;
-            background: #ffffff18; cursor: pointer; user-select: none; font-size: 13px; }
-  .toggle:has(input:checked) { background: var(--accent); }
-  canvas.live { outline: 2px solid var(--accent); outline-offset: 3px; cursor: crosshair; }
-  #log { margin: 0; max-height: 28%; overflow: auto; padding: 8px 12px; font: 12px/1.4 ui-monospace, monospace;
-         background: #0006; color: #ffb3c8; white-space: pre-wrap; display: none; }
-  .bar { flex-wrap: wrap; }
-  #examples { max-width: 100%; }
-
-  /* Narrow screens (phones, portrait tablets): one column, the scene above the
-     code; the page scrolls instead of the panels. */
-  @media (max-width: 900px) {
-    body { height: auto; min-height: 100dvh; }
-    header { padding: 8px 12px; flex-wrap: wrap; gap: 2px 10px; }
-    header h1 { font-size: 16px; }
-    header .sub { font-size: 11px; opacity: .85; }
-    main { display: flex; flex-direction: column; gap: 10px; padding: 10px;
-           padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
-    .panel.scene { order: -1; }
-    #stage { padding: 6px; flex: none; }
-    canvas { max-height: none; }
-    #editor { flex: none; height: 52vh; min-height: 260px; font-size: 13px; }
-    .panel.code .bar { position: sticky; top: 0; z-index: 2; background: var(--panel); }
-    .kbd.shortcut { display: none; }
-    #examples { flex: 1; min-width: 0; }
-    button, select, .toggle { min-height: 36px; }
-    #play { min-width: 44px; }
-    #scrub { min-width: 120px; height: 28px; }
-    #status { font-size: 11.5px; }
-    #log { max-height: 40vh; }
-  }
-  /* Interactive mode: the canvas takes touches (no scrolling or zooming the page). */
-  canvas.live { touch-action: none; }
-</style>
+<script>
+  // Resolve the initial theme before stylesheet paint. Storage is optional.
+  let savedTheme;
+  try { savedTheme = localStorage.getItem("manim.playground.theme"); } catch {}
+  const root = document.documentElement;
+  if (savedTheme === "light" || savedTheme === "dark") root.dataset.theme = savedTheme;
+  root.dataset.colorScheme = root.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+</script>
+<link rel="stylesheet" href="./workbench.css">
 </head>
 <body>
-<header>
-  <h1>manim playground</h1>
-  <span class="sub">Python in Pyodide · manim's wgpu renderer on WebGPU</span>
+<header class="top">
+  <div class="top-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 42 36">
+          <circle cx="11" cy="24" r="10" fill="#81b29a"/>
+          <path d="M12 2h20v20H12z" fill="#454866"/>
+          <path d="M29 12 41 34H17z" fill="#e07a5f"/>
+        </svg>
+      </div>
+      <h1>Manim Playground</h1>
+    </div>
+    <div class="top-tools">
+      <div class="stack" aria-label="Technology"><span>WebGPU</span><span>Pyodide</span></div>
+      <label class="sr-only" for="theme">Color theme</label>
+      <select id="theme" title="Color theme">
+        <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+      </select>
+    </div>
+  </div>
 </header>
 <main>
-  <section class="panel code">
-    <div class="bar">
-      <button id="run" disabled>Run ▶</button>
-      <select id="examples"></select>
-      <span class="kbd shortcut">Ctrl/⌘ + Enter</span>
+  <section class="panel code" aria-labelledby="editor-heading">
+    <div class="panel-head">
+      <div class="panel-label"><span class="panel-count" aria-hidden="true">01</span><h2 id="editor-heading">Scene editor</h2></div>
+      <button id="run" type="button" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-icon" d="M8 5v14l11-7z"/></svg> <span id="run-label">Run scene</span></button>
+    </div>
+    <div class="bar editor-tools">
+      <label class="sr-only" for="examples">Example scene</label>
+      <select id="examples" disabled></select>
+      <button id="restore" type="button" title="Restore this example’s original source" disabled>Reset</button>
+      <button id="download" type="button" title="Download current Python source" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> <span>.py</span>
+      </button>
     </div>
     <div id="editor"></div>
+    <div class="editor-foot">
+      <span id="draft-note" aria-live="polite">Starting editor…</span>
+      <span class="shortcut"><kbd id="run-key">Ctrl ↵</kbd> run</span>
+    </div>
   </section>
-  <section class="panel scene">
-    <div id="stage"><canvas id="canvas" width="1280" height="720"></canvas></div>
-    <div class="bar">
-      <button id="play" class="ghost" disabled>⏸</button>
-      <span id="time">0.00 / 0.00 s</span>
-      <label class="kbd"><input id="loop" type="checkbox" checked> loop</label>
-      <label class="toggle"><input id="live" type="checkbox"> <span>interactive</span></label>
+  <section class="panel scene" aria-labelledby="preview-heading">
+    <div class="panel-head">
+      <div class="panel-label"><span class="panel-count" aria-hidden="true">02</span><h2 id="preview-heading">Preview</h2></div>
+      <span id="preview-name">No render yet</span>
+    </div>
+    <div id="stage"><canvas id="canvas" width="1280" height="720" aria-label="Rendered Manim scene"></canvas></div>
+    <div class="bar transport">
+      <button id="previous-frame" type="button" aria-label="Previous frame" title="Previous frame" disabled>‹</button>
+      <button id="play" type="button" aria-label="Play" title="Play or pause" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-icon" d="M8 5v14l11-7z"/><path class="pause-icon" d="M9 5v14m6-14v14"/></svg></button>
+      <button id="next-frame" type="button" aria-label="Next frame" title="Next frame" disabled>›</button>
+      <output id="time" aria-live="off">0.00 / 0.00 s</output>
+      <div class="controls-end">
+        <label class="toggle"><input id="loop" type="checkbox" checked> Loop</label>
+        <label class="toggle interactive"><input id="live" type="checkbox" disabled> Interactive</label>
+      </div>
     </div>
     <div id="timeline" aria-disabled="true">
+      <div class="timeline-head"><strong>Timeline</strong><span class="legend" aria-hidden="true"><span><i></i>Animation</span><span><i class="wait-key"></i>Wait</span></span></div>
       <div id="timeline-track" aria-hidden="true">
         <div id="ruler"></div>
         <div id="sections"></div>
@@ -120,8 +82,9 @@
       </div>
       <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Seek scene time" disabled>
     </div>
-    <div id="status">loading…</div>
-    <pre id="log"></pre>
+    <div class="status-line" data-state="loading"><span class="lamp" aria-hidden="true"></span><span id="status">Loading runtime…</span></div>
+    <div class="sr-only" role="status" id="announcement"></div>
+    <pre id="log" tabindex="0" aria-label="Render error details"></pre>
   </section>
 </main>
 
@@ -139,16 +102,22 @@
 <script type="module">
 import { EditorView, basicSetup } from "https://esm.sh/codemirror@6.0.2";
 import { keymap } from "https://esm.sh/@codemirror/view@6";
+import { Compartment, EditorState, Prec } from "https://esm.sh/@codemirror/state@6";
 import { indentUnit } from "https://esm.sh/@codemirror/language@6";
 import { completeFromList } from "https://esm.sh/@codemirror/autocomplete@6";
 import { python, pythonLanguage } from "https://esm.sh/@codemirror/lang-python@6.2.1";
-import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3";
+import { oneDarkHighlightStyle } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3";
+import { syntaxHighlighting } from "https://esm.sh/@codemirror/language@6";
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 import initPlayer, { Player } from "./pkg/manim.js";
 import { packetAt, seekPlan, paintTimeline } from "./timeline.js";
 
 const $ = (id) => document.getElementById(id);
 const status = (text) => { $("status").textContent = text; };
+function renderState(state, announcement) {
+  $("status").parentElement.dataset.state = state;
+  if (announcement) $("announcement").textContent = announcement;
+}
 const showLog = (text) => { $("log").style.display = text ? "block" : "none"; $("log").textContent = text || ""; };
 
 const EXAMPLES = {
@@ -460,6 +429,48 @@ class Follow(Scene):
 };
 
 // -- editor --------------------------------------------------------------------
+const DEFAULT_EXAMPLE = Object.keys(EXAMPLES)[0];
+const WORKBENCH_KEY = "manim.playground.workbench.v1";
+let saved = { selected: DEFAULT_EXAMPLE, drafts: {} };
+let canSave = true;
+try {
+  const prior = JSON.parse(localStorage.getItem(WORKBENCH_KEY));
+  if (prior && Object.hasOwn(EXAMPLES, prior.selected)) saved.selected = prior.selected;
+  if (prior && prior.drafts) {
+    for (const name of Object.keys(EXAMPLES)) {
+      if (typeof prior.drafts[name] === "string") saved.drafts[name] = prior.drafts[name];
+    }
+  }
+} catch { /* Missing or invalid drafts never block the editor. */ }
+let selectedExample = saved.selected;
+let shownSource = null;
+function remember() {
+  saved.selected = selectedExample;
+  try {
+    localStorage.setItem(WORKBENCH_KEY, JSON.stringify(saved));
+    canSave = true;
+  } catch { canSave = false; }
+  describeEditor();
+}
+function describeEditor() {
+  const code = view.state.doc.toString();
+  const isDraft = code !== EXAMPLES[selectedExample];
+  $("restore").disabled = !isDraft;
+  $("draft-note").textContent = isDraft
+    ? (canSave ? "Draft saved on this device" : "Draft not saved on this device")
+    : "Unmodified example";
+  $("preview-name").textContent = shownSource === null ? "No render yet"
+    : shownSource === code ? (currentSceneLabel || "Current source") : "Source changed · run to update";
+}
+let currentSceneLabel = "";
+function setExample(name) {
+  selectedExample = name;
+  // Separate histories: Undo must not bring a different example into this draft.
+  view.setState(editorState(name));
+  view.scrollDOM.scrollTop = 0;
+  view.scrollDOM.scrollLeft = 0;
+  remember();
+}
 let runScene = () => {};
 // Completion: Jedi (web/py/completion.py) once it is warm; manim's names as a
 // word list before that; until Pyodide has loaded manim, only Python's own.
@@ -494,37 +505,120 @@ async function completions(context) {
     validFor: /^\w*$/,
   };
 }
-const view = new EditorView({
-  doc: EXAMPLES["Shapes and transforms"],
-  extensions: [
-    basicSetup, python(), oneDark,
+const themeCompartment = new Compartment();
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const themeSelect = $("theme");
+themeSelect.value = document.documentElement.dataset.theme || "system";
+const darkEditor = [
+  EditorView.theme({
+    "&": { color: "var(--text)" },
+    ".cm-content": { caretColor: "var(--text)" },
+    ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text)" },
+    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, & .cm-content ::selection": {
+      backgroundColor: "#4c5160",
+    },
+    ".cm-tooltip": { color: "var(--text)", backgroundColor: "#33302e", borderColor: "var(--line)" },
+    ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+      color: "#171d19", backgroundColor: "var(--logo-green)",
+    },
+  }, {dark: true}),
+  syntaxHighlighting(oneDarkHighlightStyle),
+];
+function resolvedTheme() {
+  return themeSelect.value === "system" ? (systemTheme.matches ? "dark" : "light") : themeSelect.value;
+}
+function editorTheme() {
+  return resolvedTheme() === "dark" ? darkEditor : [];
+}
+
+const extensions = [
+    basicSetup, python(),
+    EditorView.contentAttributes.of({ "aria-label": "Scene Python source" }),
+    EditorView.updateListener.of((update) => {
+      if (!update.docChanged) return;
+      const code = update.state.doc.toString();
+      if (code === EXAMPLES[selectedExample]) delete saved.drafts[selectedExample];
+      else saved.drafts[selectedExample] = code;
+      remember();
+    }),
     // Python is indented by four spaces (PEP 8, and the examples).
     indentUnit.of("    "),
     pythonLanguage.data.of({ autocomplete: completions }),
-    keymap.of([{ key: "Mod-Enter", run: () => { runScene(); return true; } }]),
-  ],
-  parent: $("editor"),
+    // basicSetup also binds Mod-Enter (insert a blank line). Run takes priority.
+    Prec.high(keymap.of([{ key: "Mod-Enter", run: () => { runScene(); return true; } }])),
+];
+function editorState(name) {
+  return EditorState.create({doc: saved.drafts[name] ?? EXAMPLES[name], extensions: [...extensions, themeCompartment.of(editorTheme())]});
+}
+const view = new EditorView({state: editorState(selectedExample), parent: $("editor")});
+// Recreating state for another example must use the current theme preference.
+function syncEditorTheme() {
+  document.documentElement.dataset.colorScheme = resolvedTheme();
+  view.dispatch({effects: themeCompartment.reconfigure(editorTheme())});
+}
+themeSelect.addEventListener("change", () => {
+  const theme = themeSelect.value;
+  if (theme === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem("manim.playground.theme", theme); } catch { /* Still applies for this tab. */ }
+  syncEditorTheme();
 });
+systemTheme.addEventListener("change", () => {
+  if (themeSelect.value === "system") syncEditorTheme();
+});
+
 for (const name of Object.keys(EXAMPLES)) {
   const option = document.createElement("option");
   option.textContent = name;
   $("examples").append(option);
 }
-let wantLive = false;
+$("examples").value = selectedExample;
+let wantLive = /^Interactive/.test(selectedExample) && !Object.hasOwn(saved.drafts, selectedExample);
 $("examples").onchange = (e) => {
-  wantLive = /^Interactive/.test(e.target.value);
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: EXAMPLES[e.target.value] } });
+  const name = e.target.value;
+  wantLive = /^Interactive/.test(name) && !Object.hasOwn(saved.drafts, name);
+  setExample(name);
   runScene();
 };
+$("restore").onclick = () => {
+  if (!confirm("Discard the saved draft and restore this example?")) return;
+  delete saved.drafts[selectedExample];
+  setExample(selectedExample);
+  view.focus();
+};
+$("download").onclick = () => {
+  const file = new Blob([view.state.doc.toString()], {type: "text/x-python;charset=utf-8"});
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = selectedExample.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") + ".py";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+$("download").disabled = false;
+$("run-key").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ ↵" : "Ctrl ↵";
+remember();
 
 // -- the player ----------------------------------------------------------------
 if (!navigator.gpu) {
-  status("This browser has no WebGPU (try a recent Chrome or Edge).");
+  const message = "WebGPU is unavailable. Try a recent Chrome or Edge.";
+  status(message);
+  renderState("error", message);
   throw new Error("no WebGPU");
 }
 const canvas = $("canvas");
-await initPlayer();
-let player = await Player.create(canvas);
+let player;
+try {
+  await initPlayer();
+  player = await Player.create(canvas);
+} catch (error) {
+  status("Could not start the WebGPU renderer.");
+  renderState("error", "Could not start the WebGPU renderer.");
+  showLog(String(error));
+  throw error;
+}
 const canResetStream = typeof player.reset_stream === "function";
 
 // A run is split into independently decodable packet chunks. The timeline
@@ -576,13 +670,13 @@ function syncPosition(seconds) {
 }
 function setPlaying(value) {
   playing = value;
-  $("play").textContent = playing ? "⏸" : "▶";
+  $("play").classList.toggle("playing", playing);
   $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
   if (playing) startedAt = performance.now() - position * 1000;
 }
 function setSeekEnabled(value) {
   $("timeline").setAttribute("aria-disabled", String(!value));
-  $("scrub").disabled = $("play").disabled = !value;
+  $("scrub").disabled = $("play").disabled = $("previous-frame").disabled = $("next-frame").disabled = !value;
 }
 function requestSeek(seconds) {
   setPlaying(false);
@@ -596,6 +690,7 @@ function seekFromPointer(e) {
 }
 track.onpointerdown = (e) => {
   if ($("scrub").disabled || e.button !== 0 || !e.isPrimary) return;
+  e.preventDefault();
   track.setPointerCapture(e.pointerId);
   seekFromPointer(e);
 };
@@ -725,20 +820,37 @@ $("play").onclick = () => {
   setPlaying(!playing);
 };
 $("scrub").oninput = (e) => requestSeek(Number(e.target.value) / timeline.frame_rate);
-function fail(message) { setPlaying(false); showLog(message); console.error(message); }
+function stepFrame(direction) {
+  const {frame_rate: fps, duration} = timeline;
+  const last = Math.max(0, Math.ceil(duration * fps - 1e-8) - 1);
+  // Step from the logical frame the track is showing, including frozen waits.
+  const frame = Math.min(last, Math.floor(position * fps + 1e-8));
+  requestSeek(Math.min(last, Math.max(0, frame + direction)) / fps);
+}
+$("previous-frame").onclick = () => stepFrame(-1);
+$("next-frame").onclick = () => stepFrame(1);
+function fail(message) {
+  setPlaying(false);
+  status("Render failed · see details below");
+  renderState("error", "Render failed. Details are below the timeline.");
+  showLog(message);
+  console.error(message);
+}
 
 // -- Python --------------------------------------------------------------------
-status("loading Python (Pyodide)…");
+status("Loading Python (Pyodide)…");
 const t0 = performance.now();
-const pyodide = await loadPyodide();
+let pyodide;
+try {
+pyodide = await loadPyodide();
 await pyodide.loadPackage(["micropip", "numpy", "scipy", "pillow", "networkx", "pygments",
   "rich", "decorator", "beautifulsoup4", "tqdm", "typing-extensions", "jedi"]);
-status("installing manim's pure-Python dependencies…");
+status("Installing Manim’s Python dependencies…");
 await pyodide.runPythonAsync(`
 import micropip
 await micropip.install(["click>=8.5", "cloup", "svgelements", "isosurfaces", "screeninfo"], reinstall=True)
 `);
-status("loading manim…");
+status("Loading Manim…");
 await MathJax.startup.promise;
 window.manimTexToSvg = (tex, display) => {
   const node = MathJax.tex2svg(tex, { display: !!display });
@@ -789,6 +901,12 @@ setTimeout(() => {
     console.warn("Jedi is not available; completing from manim's names", error);
   }
 }, 500);
+} catch (error) {
+  status("Could not load the Python runtime.");
+  renderState("error", "Could not load the Python runtime.");
+  showLog(String(error));
+  throw error;
+}
 const ready = ((performance.now() - t0) / 1000).toFixed(1);
 let current = { scene: "", summary: "" };
 
@@ -801,7 +919,9 @@ runScene = async () => {
   setSeekEnabled(false);
   $("live").disabled = $("run").disabled = $("examples").disabled = true;
   showLog("");
-  status("running…");
+  status("Building scene…");
+  renderState("building", "Building scene.");
+  $("run-label").textContent = "Building…";
   await new Promise((r) => setTimeout(r, 20)); // let the status paint
   const collected = [];
   const sink = (packet) => {
@@ -810,7 +930,8 @@ runScene = async () => {
     collected.push(bytes);
     packet.destroy?.();
   };
-  pyodide.globals.set("_code", view.state.doc.toString());
+  const source = view.state.doc.toString();
+  pyodide.globals.set("_code", source);
   pyodide.globals.set("_sink", sink);
   const started = performance.now();
   try {
@@ -823,7 +944,7 @@ runScene = async () => {
       proxy.destroy();
     }
     if (result.error) {
-      fail(result.error); status("error");
+      fail(result.error);
       return;
     }
     const seconds = ((performance.now() - started) / 1000).toFixed(2);
@@ -836,6 +957,10 @@ runScene = async () => {
       checkpointEvery = result.checkpoint_every;
       shown = -1;
     });
+    shownSource = source;
+    currentSceneLabel = result.scene;
+    describeEditor();
+    renderState("ready", `${result.scene} built.`);
     paintTimeline({ruler: $("ruler"), sections: $("sections"), blocks: $("blocks"), timeline});
     $("scrub").max = String(Math.round(timeline.duration * timeline.frame_rate));
     syncPosition(0);
@@ -854,12 +979,13 @@ runScene = async () => {
     fail(String(err));
   } finally {
     building = false;
+    $("run-label").textContent = "Run scene";
     $("live").disabled = $("run").disabled = $("examples").disabled = false;
     setSeekEnabled(!live && spans.length > 0);
   }
 };
 $("run").onclick = runScene;
-$("run").disabled = false;
+$("run").disabled = $("examples").disabled = false;
 status(`ready in ${ready} s · press Run`);
 runScene();
 </script>

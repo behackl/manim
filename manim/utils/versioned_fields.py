@@ -30,7 +30,16 @@ from __future__ import annotations
 import enum
 import functools
 import itertools as it
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, TypeGuard, TypeVar, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Generic,
+    Self,
+    TypeGuard,
+    TypeVar,
+    overload,
+)
 
 import numpy as np
 

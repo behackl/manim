@@ -220,12 +220,13 @@ class MeshMobject(_MatrixPlaced, Mobject):
         """
         return _parts_supporting(self, method)
 
-    def _own_points(self) -> Point3D_Array:
-        """The points, or none while the constructor has not set them yet."""
-        # The vertices: a mesh's points are placed by its matrix (see
-        # _MatrixPlaced), and its colors stay on the vertices wherever it is.
-        vertices: Point3D_Array | None = self.__dict__.get("vertices")
-        return np.zeros((0, 3)) if vertices is None else vertices
+    def _paint_points(self, paint: Paint) -> Point3D_Array:
+        """Sample a new spatial paint where the mesh is now. Solids and
+        vertex colors need at most a count, not the placed coordinates.
+        """
+        if isinstance(paint, (SolidColor, VertexColors)):
+            return self.vertices
+        return self.points
 
     @property
     def fill(self) -> Paint:
@@ -234,7 +235,7 @@ class MeshMobject(_MatrixPlaced, Mobject):
 
     @fill.setter
     def fill(self, paint: Paint) -> None:
-        self._fill = _MeshPaint.sample(paint, self._own_points())
+        self._fill = _MeshPaint.sample(paint, self._paint_points(paint))
         if len(self.rgbas):
             self.color = ManimColor(self.rgbas[0, :3])
 
@@ -245,7 +246,7 @@ class MeshMobject(_MatrixPlaced, Mobject):
 
     @stroke.setter
     def stroke(self, paint: Paint) -> None:
-        points = self._own_points()
+        points = self._paint_points(paint)
         if len(points) and not isinstance(paint, SolidColor):
             faces = self.get_faces()
             if len(faces):

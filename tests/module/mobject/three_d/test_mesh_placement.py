@@ -215,6 +215,22 @@ def test_meshes_made_apart_interpolate_their_points():
     np.testing.assert_allclose(moving.points, expected, atol=1e-12)
 
 
+def test_repainting_samples_the_placed_mesh_without_baking_its_placement() -> None:
+    from manim import BLUE, RED, LinearGradient
+
+    mesh = _sphere().rotate(PI).shift(UP)
+    vertices, matrix = mesh.vertices, mesh.matrix
+    baked = _sphere()
+    baked.points = mesh.points
+    gradient = LinearGradient([RED, BLUE], direction=RIGHT)
+    for obj in (mesh, baked):
+        obj.set_fill(gradient).set_stroke(gradient).fade(0.25)
+    np.testing.assert_allclose(mesh.rgbas, baked.rgbas)
+    np.testing.assert_allclose(mesh.stroke_rgbas, baked.stroke_rgbas)
+    assert mesh.vertices is vertices
+    assert mesh.matrix is matrix
+
+
 def test_become_takes_vertices_and_placement():
     mesh, other = _sphere(), _sphere().rotate(0.4).shift(UP)
     mesh.become(other)

@@ -22,8 +22,7 @@ lyon_tessellation = "1.0.23"
 default = ["python"]
 # The Python module manim._native (PyO3).
 python = ["dep:pyo3", "dep:numpy"]
-# The WebAssembly module for browsers (wasm-bindgen; WebGPU through the
-# browser): web/.
+# The WebAssembly packet player (wasm-bindgen and WebGPU; see src/web.rs).
 web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:js-sys"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

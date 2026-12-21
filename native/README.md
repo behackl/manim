@@ -18,6 +18,8 @@ Python scene ──RNode tree──▶ resolve ──Update──▶ composite �
 | [src/gpu](src/gpu/README.md) | The device, shaders, buffers and fullscreen passes every stage uses. |
 | [src/cache](src/cache/README.md) | `Memo`, the one shape every cache has. |
 | [src/python](src/python/README.md) | The Python classes (`manim._native`). |
+| [src/wire](src/wire/README.md) | Frame packets shared by Python and WebAssembly. |
+| [src/web.rs](src/web.rs) | The WebGPU canvas player for browsers. |
 | `shaders/` | The WGSL shaders, compiled into the library. |
 | [docs](docs/stroke_aa.md) | Notes with pictures: how stroke and fill edges are smoothed. |
 
@@ -34,6 +36,25 @@ cd native && cargo build --release && cp target/release/lib_native.so ../manim/_
 must stay clean (the dead-code warnings for parts not wired to Python
 yet aside). The Python side is tested by `tests/module/test_wgpu_renderer.py`
 and the graphical tests (`tests/README.md`).
+
+### WebAssembly player
+
+From `native/`, with the `wasm32-unknown-unknown` target and a
+`wasm-bindgen` CLI matching the version in `Cargo.lock`:
+
+```sh
+cargo build --release --lib --target wasm32-unknown-unknown \
+    --no-default-features --features web
+wasm-bindgen --target web --out-dir target/player --out-name manim \
+    target/wasm32-unknown-unknown/release/_native.wasm
+```
+
+Serve the generated JavaScript and WebAssembly together. After initializing
+the module, call `await Player.create(canvas)` and pass each frame's bytes
+to `player.render(packet)` in order. To seek, call `player.reset_stream()`
+and replay from a self-contained packet, using `player.advance(packet)`
+for frames before the one to draw. The host application supplies the
+packets and controls playback.
 
 ## Rules
 
